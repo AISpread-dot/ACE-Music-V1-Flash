@@ -327,6 +327,7 @@ Options:
       --format <format>              Audio format; defaults to output extension, otherwise flac [possible values: flac, mp3, wav, m4a, opus]
       --example <example>            Built-in example number or saved prompt ID
       --duration <duration>          Seconds, capped at 600 (model decides when omitted)
+      --language <language>          Vocal language ISO code (e.g. hi, en, ja); omit for auto
       --seed <seed>                  Sampling seed; replay also depends on backend and concurrency
       --abc                          Write an ABC score before the music
       --score <score>                ABC file to follow
