@@ -64,6 +64,9 @@ impl Client<'_> {
         if let Some(value) = duration {
             request["duration"] = json!(value);
         }
+        if let Some(value) = self.option("language") {
+            request["language"] = json!(value);
+        }
         if let Some(text) = score {
             request["score"] = json!(normalize_newlines(text));
         }
@@ -162,7 +165,7 @@ impl Client<'_> {
             text.push_str(&format!("\nUploaded   {}", song["uploaded"]));
         }
         if song["plan"].as_object().is_some_and(|m| !m.is_empty()) {
-            let facts: Vec<_> = ["bpm", "keyscale", "timesignature", "duration"]
+            let facts: Vec<_> = ["bpm", "keyscale", "timesignature", "duration", "language"]
                 .iter()
                 .filter_map(|k| {
                     song["plan"].get(*k).map(|v| {
