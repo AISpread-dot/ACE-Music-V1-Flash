@@ -187,6 +187,10 @@ fn song_inputs(command: Command, abc: bool) -> Command {
     };
     command
         .arg(text("score", "ABC file to follow"))
+        .arg(text(
+            "language",
+            "Vocal language ISO code (e.g. hi, en, ja); omit for auto",
+        ))
         .arg(text("plan-caption", "Replace the plan's description"))
         .arg(text("plan-caption-file", "UTF-8 file for --plan-caption").value_name("file"))
         .arg(text("plan", "Plan file from `acemusic plan`; fixes its fields").value_name("file"))
@@ -378,7 +382,7 @@ pub fn parser() -> Command {
         );
     let plan = song_inputs(lyrics(client("plan", "Write only the plan, as a file to edit for run --plan")), false)
         .arg(text("from", "Write the plan of this library song instead; makes nothing").conflicts_with_all([
-            "description", "example", "lyrics", "lyrics-file", "duration", "seed", "score", "plan-caption",
+            "description", "example", "lyrics", "lyrics-file", "duration", "language", "seed", "score", "plan-caption",
             "plan-caption-file", "plan", "cover",
         ]))
         .arg(text("output", "Plan file; defaults to stdout").short('o'))

@@ -30,6 +30,59 @@ let seeking = false;
 let submitted = 0;
 let marks = new Set();
 const waits = {audio:0,abc:0};
+const VOCAL_LANGUAGES = [
+  ["af", "Afrikaans"],
+  ["bg", "Bulgarian"],
+  ["cs", "Czech"],
+  ["da", "Danish"],
+  ["de", "German"],
+  ["el", "Greek"],
+  ["en", "English"],
+  ["es", "Spanish"],
+  ["fr", "French"],
+  ["hi", "Hindi"],
+  ["hu", "Hungarian"],
+  ["id", "Indonesian"],
+  ["it", "Italian"],
+  ["ja", "Japanese"],
+  ["ko", "Korean"],
+  ["ms", "Malay"],
+  ["nb", "Norwegian Bokmål"],
+  ["nl", "Dutch"],
+  ["pl", "Polish"],
+  ["pt", "Portuguese"],
+  ["ro", "Romanian"],
+  ["ru", "Russian"],
+  ["sr", "Serbian"],
+  ["sv", "Swedish"],
+  ["th", "Thai"],
+  ["tl", "Tagalog"],
+  ["tr", "Turkish"],
+  ["uk", "Ukrainian"],
+  ["vi", "Vietnamese"],
+  ["zh", "Chinese"],
+];
+{
+  const select=$("form")?.elements.namedItem("language");
+  if(select) {
+    for(const [code,name] of [...VOCAL_LANGUAGES].sort((a,b)=>a[1].localeCompare(b[1],"en"))) {
+      const option=document.createElement("option");
+      option.value=code;
+      option.textContent=`${name} (${code})`;
+      select.append(option);
+    }
+  }
+}
+function setLanguageFieldValue(field, value) {
+  const code=String(value||"").trim().toLowerCase();
+  if(code && field.tagName==="SELECT" && !Array.from(field.options).some((opt)=>opt.value===code)) {
+    const option=document.createElement("option");
+    option.value=code;
+    option.textContent=code;
+    field.append(option);
+  }
+  field.value=code;
+}
 const metadataCells = new Map(["bpm","keyscale","timesignature","duration","language"].map((key)=>{
   const row=document.createElement("div"), dt=document.createElement("dt"), dd=document.createElement("dd");
   dt.dataset.i18n="meta."+key;
@@ -990,6 +1043,7 @@ function applyGenerationInputs(options) {
     if(key==="yue2_cot" && value==="off" && $("yue2-direct").disabled) continue;
     if(field.type==="checkbox") field.checked=Boolean(value);
     else if(key==="sampler" && ["euler","euler50"].includes(value)) field.value="euler16";
+    else if(key==="language") setLanguageFieldValue(field,value);
     else field.value=value??"";
   }
   if(options.sampling && (!options.model||options.model==="flash")) fillSampling(options.sampling);
@@ -1223,7 +1277,10 @@ async function consume(event, version, token, replay=false) {
     if(!replay && preview && preview.epoch===token && !reference && !wholeSongModel() &&
        preview.form===JSON.stringify([...new FormData($("form"))])) {
       const fields=$("form").elements;
-      for(const [key,value] of Object.entries(planFields(event.metadata))) fields[key].value=value;
+      for(const [key,value] of Object.entries(planFields(event.metadata))) {
+        if(key==="language") setLanguageFieldValue(fields[key],value);
+        else fields[key].value=value;
+      }
       fields.seed.value=version.options.seed;
       $("plan-editor").open=true;
     }

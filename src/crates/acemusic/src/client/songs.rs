@@ -88,20 +88,23 @@ impl Client<'_> {
         if let Some(value) = duration {
             request["duration"] = json!(value);
         }
+        if let Some(value) = self.option("language") {
+            request["language"] = json!(value);
+        }
         if let Some(text) = score {
             request["score"] = json!(normalize_newlines(text));
         }
         if let Some(text) = plan_caption {
             request["plan_caption"] = json!(text);
         }
-        // A plan file fixes each field it has; --duration wins over its duration.
+        // A plan file fixes each field it has; --duration and --language win over its values.
         for (key, value) in plan.into_iter().flatten() {
             let key = if key == "caption" {
                 "plan_caption"
             } else {
                 key.as_str()
             };
-            if key != "duration" || request.get("duration").is_none() {
+            if (key != "duration" && key != "language") || request.get(key).is_none() {
                 request[key] = value;
             }
         }
@@ -269,7 +272,7 @@ impl Client<'_> {
             text.push_str(&format!("\nUploaded   {}", song["uploaded"]));
         }
         if song["plan"].as_object().is_some_and(|m| !m.is_empty()) {
-            let facts: Vec<_> = ["bpm", "keyscale", "timesignature", "duration"]
+            let facts: Vec<_> = ["bpm", "keyscale", "timesignature", "duration", "language"]
                 .iter()
                 .filter_map(|k| {
                     song["plan"].get(*k).map(|v| {

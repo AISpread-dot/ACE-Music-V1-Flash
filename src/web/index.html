@@ -131,7 +131,7 @@
             <p class="hint" data-i18n="plan.hint">预览只在曲库保存方案。编辑后点击生成，才会制作歌曲。</p>
             <label><span data-i18n="meta.caption">描述</span><textarea name="plan_caption" dir="auto" rows="4" maxlength="2048" data-i18n-attr="placeholder:compose.auto"></textarea></label>
             <label class="switch"><span data-i18n="plan.prompt">后续生成也用这段描述替换原提示词</span><input type="checkbox" role="switch" name="plan_caption_prompt"></label>
-            <label><span data-i18n="meta.language">语言</span><input name="language" pattern="[A-Za-z]{2,3}" maxlength="3" placeholder="zh / en / ko"></label>
+            <label><span data-i18n="compose.language">人声语言</span><select name="language"><option value="" data-i18n="compose.auto">自动</option></select></label>
           </fieldset>
           <div class="fields">
             <label><span data-i18n="compose.duration">目标长度（秒）</span><input name="duration" type="number" min=".08" max="600" step=".01" data-i18n-attr="placeholder:compose.auto"></label>
