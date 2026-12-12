@@ -47,6 +47,7 @@ def generate(args):
             lyrics=args.lyrics,
             seed=args.seed,
             duration=args.duration,
+            language=args.language,
             abc=args.abc,
             music=True,
             score=args.score.read_text(encoding="utf-8") if args.score else None,
@@ -102,6 +103,7 @@ def main():
     parser.add_argument("--caption", required=True)
     parser.add_argument("--lyrics", default="")
     parser.add_argument("--duration", type=float, help="requested seconds, capped at 600 (model decides when omitted)")
+    parser.add_argument("--language", help="vocal language ISO code (e.g. hi, en, ja); omit for auto")
     parser.add_argument("--seed", type=int)
     parser.add_argument(
         "--quiet",

@@ -118,6 +118,141 @@ class PromptTest(unittest.TestCase):
             )
         )
 
+    def test_validate_options_vocal_language(self):
+        import json
+        import re
+        from acemusic.lm.conditions import TRAINING_LANGUAGES
+        from acemusic.options import LANGUAGE_NAMES, supported_languages
+
+        for value in (None, "", "   ", "auto", " Auto "):
+            opts = validate_options({"caption": "A song", "language": value})
+            self.assertIsNone(opts.get("language"))
+
+        for code in TRAINING_LANGUAGES:
+            self.assertIn(code, LANGUAGE_NAMES)
+            opts = validate_options({"caption": "A song", "language": f" {code.upper()} "})
+            self.assertEqual(opts["language"], code)
+
+        supported = supported_languages()
+        self.assertEqual(len(supported), len(TRAINING_LANGUAGES))
+        self.assertEqual([item["name"] for item in supported], sorted(item["name"] for item in supported))
+
+        # Keep Web UI VOCAL_LANGUAGES synced with Python TRAINING_LANGUAGES and LANGUAGE_NAMES.
+        app_js = (Path(__file__).resolve().parents[2] / "src/web/app.js").read_text(encoding="utf-8")
+        match = re.search(r"const VOCAL_LANGUAGES = (\[[\s\S]*?\n\]);", app_js)
+        self.assertIsNotNone(match)
+        pairs = json.loads(re.sub(r",(\s*\])", r"\1", match.group(1)))
+        self.assertEqual(dict(pairs), LANGUAGE_NAMES)
+
+        with self.assertRaisesRegex(ValueError, "language must be a string"):
+            validate_options({"caption": "A song", "language": 123})
+        with self.assertRaisesRegex(ValueError, "Unsupported language 'xx'"):
+            validate_options({"caption": "A song", "language": "xx"})
+
+    def test_given_plan_prefix_language_cases(self):
+        from acemusic.lm.stages import given_plan_prefix
+
+        # Missing language with no trailing newline before </think>
+        omitted = "<think>\nbpm: 120\ncaption: A song\nduration: 30\nkeyscale: C major</think>"
+        self.assertEqual(
+            given_plan_prefix(omitted, {"language": "hi"}),
+            "<think>\nbpm: 120\ncaption: A song\nduration: 30\nkeyscale: C major\nlanguage: hi\n",
+        )
+        # Wrong language emitted
+        wrong = "<think>\nbpm: 120\ncaption: A song\nduration: 30\nkeyscale: C major\nlanguage: en\ntimesignature: 4\n</think>"
+        self.assertEqual(
+            given_plan_prefix(wrong, {"language": "hi"}),
+            "<think>\nbpm: 120\ncaption: A song\nduration: 30\nkeyscale: C major\nlanguage: hi\n",
+        )
+        # Matching language returns None
+        matching = "<think>\nbpm: 120\ncaption: A song\nduration: 30\nkeyscale: C major\nlanguage: hi\ntimesignature: 4\n</think>"
+        self.assertIsNone(given_plan_prefix(matching, {"language": "hi"}))
+
+    def test_vocal_language_forced_on_omitted_and_wrong_plan_but_not_instrumental(self):
+        from acemusic.lm.conditions import dit_language
+        from acemusic.lm.stages import PLAN_FIELDS
+
+        class OmittingLanguageLM(ScriptedLM):
+            PLAN = ["bpm: 120", "caption: Hindi pop", "duration: 30", "keyscale: C major", "timesignature: 4"]
+
+            def sample(self, state, *, seed, limit, cancel, emit):
+                self.prompts.append(self.decode(state["prefix"]))
+                if state["stage"] == "plan":
+                    written = self.decode(state["ids"]) or "<think>\n"
+                    self.starts.append(written)
+                    keys = [line.split(":")[0] for line in written.splitlines()[1:]]
+                    if not keys:
+                        # Simulate Plan LM omitting language and closing right after keyscale
+                        rest = [line for line in self.PLAN if not line.startswith("timesignature:")]
+                    else:
+                        last_idx = PLAN_FIELDS.index(keys[-1])
+                        rest = [line for line in self.PLAN if PLAN_FIELDS.index(line.split(":")[0]) > last_idx]
+                    state["ids"] = self.encode(written + "".join(line + "\n" for line in rest) + "</think>")
+                    return "stop", self.think_id
+                return super().sample(state, seed=seed, limit=limit, cancel=cancel, emit=emit)
+
+        # 1. Plan LM omits language completely (closes right after keyscale) -> forced to hi
+        lm, events = OmittingLanguageLM(), []
+        options = validate_options(
+            {
+                "caption": "Hindi pop",
+                "lyrics": "[Verse]\nTere bina jeena nahi\nDil yeh mera maane nahi",
+                "language": "hi",
+                "abc": False,
+            }
+        )
+        with TemporaryDirectory() as path:
+            lm.run(
+                {"options": options, "cancel": str(Path(path) / "cancel")}, lambda event, **v: events.append((event, v))
+            )
+        meta_event = next(v for e, v in events if e == "metadata")
+        self.assertEqual(meta_event["metadata"]["language"], "hi")
+        self.assertEqual(meta_event["condition"]["vocal_language"], "hi")
+        self.assertEqual(dit_language(meta_event["condition"]["vocal_language"], options["lyrics"]), "hi")
+        self.assertIn("language: hi", lm.prompts[-1])
+
+        # 2. Plan LM emits wrong language (en) alongside bpm/keyscale overrides -> converges to hi
+        lm2, events2 = ScriptedLM(), []
+        options2 = validate_options(
+            {
+                "caption": "Hindi pop",
+                "lyrics": "[Verse]\nTere bina jeena nahi",
+                "bpm": 120,
+                "keyscale": "C major",
+                "duration": 30,
+                "language": "hi",
+                "abc": False,
+            }
+        )
+        with TemporaryDirectory() as path:
+            lm2.run(
+                {"options": options2, "cancel": str(Path(path) / "cancel")}, lambda event, **v: events2.append((event, v))
+            )
+        meta_event2 = next(v for e, v in events2 if e == "metadata")
+        self.assertEqual(meta_event2["metadata"]["language"], "hi")
+        self.assertEqual(meta_event2["condition"]["vocal_language"], "hi")
+        self.assertEqual(dit_language(meta_event2["condition"]["vocal_language"], options2["lyrics"]), "hi")
+        self.assertIn("language: hi", lm2.prompts[-1])
+
+        # 3. Instrumental lyrics -> language is NOT forced, dit_language returns zxx
+        lm3, events3 = OmittingLanguageLM(), []
+        options3 = validate_options(
+            {
+                "caption": "Instrumental",
+                "lyrics": "[Intro]\n[Outro]",
+                "language": "hi",
+                "abc": False,
+            }
+        )
+        with TemporaryDirectory() as path:
+            lm3.run(
+                {"options": options3, "cancel": str(Path(path) / "cancel")}, lambda event, **v: events3.append((event, v))
+            )
+        meta_event3 = next(v for e, v in events3 if e == "metadata")
+        self.assertNotIn("language", meta_event3["metadata"])
+        self.assertIsNone(meta_event3["condition"]["vocal_language"])
+        self.assertEqual(dit_language(meta_event3["condition"]["vocal_language"], options3["lyrics"]), "zxx")
+
 
 if __name__ == "__main__":
     unittest.main()

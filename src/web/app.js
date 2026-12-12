@@ -30,6 +30,69 @@ let seeking = false;
 let submitted = 0;
 let marks = new Set();
 const waits = {audio:0,abc:0};
+const VOCAL_LANGUAGES = [
+  ["af", "Afrikaans"],
+  ["ar", "Arabic"],
+  ["az", "Azerbaijani"],
+  ["bg", "Bulgarian"],
+  ["bn", "Bengali"],
+  ["ca", "Catalan"],
+  ["cs", "Czech"],
+  ["da", "Danish"],
+  ["de", "German"],
+  ["el", "Greek"],
+  ["en", "English"],
+  ["es", "Spanish"],
+  ["fa", "Persian"],
+  ["fi", "Finnish"],
+  ["fr", "French"],
+  ["he", "Hebrew"],
+  ["hi", "Hindi"],
+  ["hr", "Croatian"],
+  ["hu", "Hungarian"],
+  ["id", "Indonesian"],
+  ["is", "Icelandic"],
+  ["it", "Italian"],
+  ["ja", "Japanese"],
+  ["kk", "Kazakh"],
+  ["ko", "Korean"],
+  ["la", "Latin"],
+  ["lt", "Lithuanian"],
+  ["lv", "Latvian"],
+  ["ms", "Malay"],
+  ["nb", "Norwegian Bokmål"],
+  ["nl", "Dutch"],
+  ["pa", "Punjabi"],
+  ["pl", "Polish"],
+  ["pt", "Portuguese"],
+  ["ro", "Romanian"],
+  ["ru", "Russian"],
+  ["sk", "Slovak"],
+  ["sr", "Serbian"],
+  ["sv", "Swedish"],
+  ["sw", "Swahili"],
+  ["ta", "Tamil"],
+  ["te", "Telugu"],
+  ["th", "Thai"],
+  ["tl", "Tagalog"],
+  ["tr", "Turkish"],
+  ["uk", "Ukrainian"],
+  ["ur", "Urdu"],
+  ["vi", "Vietnamese"],
+  ["zh", "Chinese"],
+  ["zu", "Zulu"],
+];
+{
+  const select=$("form")?.elements.namedItem("language");
+  if(select) {
+    for(const [code,name] of [...VOCAL_LANGUAGES].sort((a,b)=>a[1].localeCompare(b[1],"en"))) {
+      const option=document.createElement("option");
+      option.value=code;
+      option.textContent=`${name} (${code})`;
+      select.append(option);
+    }
+  }
+}
 const metadataCells = new Map(["bpm","keyscale","timesignature","duration","language"].map((key)=>{
   const row=document.createElement("div"), dt=document.createElement("dt"), dd=document.createElement("dd");
   dt.dataset.i18n="meta."+key;
@@ -711,6 +774,7 @@ $("song-prompt-save").onclick=()=>{
 };
 $("reuse-inputs").onclick=()=>{
   if(!active) return;
+  if($("form").elements.language) $("form").elements.language.value="";
   for(const [key,value] of Object.entries(active.options)) {
     const field=$("form").elements.namedItem(key);
     if(!field) continue;
@@ -1008,6 +1072,7 @@ async function startSong(extra={}) {
   try {
     error("");
     const values=Object.fromEntries(new FormData(form));
+    if(!values.language) delete values.language;
     values.abc=values.output!=="audio";
     values.music=values.output!=="score";
     delete values.output;
