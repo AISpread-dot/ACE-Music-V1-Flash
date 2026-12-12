@@ -121,23 +121,26 @@ class PromptTest(unittest.TestCase):
     def test_validate_options_vocal_language(self):
         import json
         import re
-        from acemusic.lm.conditions import TRAINING_LANGUAGES
-        from acemusic.options import LANGUAGE_NAMES, supported_languages
+        from acemusic.options import LANGUAGE_NAMES, OFFICIAL_LANGUAGES, supported_languages
 
         for value in (None, "", "   ", "auto", " Auto "):
             opts = validate_options({"caption": "A song", "language": value})
             self.assertIsNone(opts.get("language"))
 
-        for code in TRAINING_LANGUAGES:
+        self.assertEqual(len(OFFICIAL_LANGUAGES), 30)
+        for code in OFFICIAL_LANGUAGES:
             self.assertIn(code, LANGUAGE_NAMES)
             opts = validate_options({"caption": "A song", "language": f" {code.upper()} "})
             self.assertEqual(opts["language"], code)
 
+        # Hugging Face metadata / examples.json tag Norwegian as "no"; model uses "nb".
+        self.assertEqual(validate_options({"caption": "A song", "language": "no"})["language"], "nb")
+
         supported = supported_languages()
-        self.assertEqual(len(supported), len(TRAINING_LANGUAGES))
+        self.assertEqual(len(supported), 30)
         self.assertEqual([item["name"] for item in supported], sorted(item["name"] for item in supported))
 
-        # Keep Web UI VOCAL_LANGUAGES synced with Python TRAINING_LANGUAGES and LANGUAGE_NAMES.
+        # Keep Web UI VOCAL_LANGUAGES synced with Python OFFICIAL_LANGUAGES and LANGUAGE_NAMES.
         app_js = (Path(__file__).resolve().parents[2] / "src/web/app.js").read_text(encoding="utf-8")
         match = re.search(r"const VOCAL_LANGUAGES = (\[[\s\S]*?\n\]);", app_js)
         self.assertIsNotNone(match)
@@ -146,8 +149,9 @@ class PromptTest(unittest.TestCase):
 
         with self.assertRaisesRegex(ValueError, "language must be a string"):
             validate_options({"caption": "A song", "language": 123})
-        with self.assertRaisesRegex(ValueError, "Unsupported language 'xx'"):
-            validate_options({"caption": "A song", "language": "xx"})
+        for unsupported in ("te", "xx"):
+            with self.assertRaisesRegex(ValueError, f"Unsupported language '{unsupported}'"):
+                validate_options({"caption": "A song", "language": unsupported})
 
     def test_given_plan_prefix_language_cases(self):
         from acemusic.lm.stages import given_plan_prefix
