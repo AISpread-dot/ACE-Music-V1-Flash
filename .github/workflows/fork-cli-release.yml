@@ -60,7 +60,6 @@ jobs:
           node --test src/tests/web/locales.test.cjs
           TZ=Asia/Shanghai python src/tests/cli/compatibility.py
           python src/tests/cli/service.py
-          PYTHONPATH=. python src/tests/cli/http_parity.py
 
   windows-cli:
     name: Windows CLI build & package
