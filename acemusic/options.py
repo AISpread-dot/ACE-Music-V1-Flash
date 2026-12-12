@@ -8,65 +8,48 @@ from .lm.conditions import TRAINING_LANGUAGES
 from .lm.contract import MAX_DURATION_SECONDS
 from .solver import default_steps
 
-# Human-readable names for every code in TRAINING_LANGUAGES (ISO 639-1).
+# The 30 officially supported vocal languages (matching the Hugging Face model card
+# and examples.json); "no" aliases to "nb", matching TRAINING_LANGUAGES / py3langid.
 LANGUAGE_NAMES = {
     "af": "Afrikaans",
-    "ar": "Arabic",
-    "az": "Azerbaijani",
     "bg": "Bulgarian",
-    "bn": "Bengali",
-    "ca": "Catalan",
     "cs": "Czech",
     "da": "Danish",
     "de": "German",
     "el": "Greek",
     "en": "English",
     "es": "Spanish",
-    "fa": "Persian",
-    "fi": "Finnish",
     "fr": "French",
-    "he": "Hebrew",
     "hi": "Hindi",
-    "hr": "Croatian",
     "hu": "Hungarian",
     "id": "Indonesian",
-    "is": "Icelandic",
     "it": "Italian",
     "ja": "Japanese",
-    "kk": "Kazakh",
     "ko": "Korean",
-    "la": "Latin",
-    "lt": "Lithuanian",
-    "lv": "Latvian",
     "ms": "Malay",
     "nb": "Norwegian Bokmål",
     "nl": "Dutch",
-    "pa": "Punjabi",
     "pl": "Polish",
     "pt": "Portuguese",
     "ro": "Romanian",
     "ru": "Russian",
-    "sk": "Slovak",
     "sr": "Serbian",
     "sv": "Swedish",
-    "sw": "Swahili",
-    "ta": "Tamil",
-    "te": "Telugu",
     "th": "Thai",
     "tl": "Tagalog",
     "tr": "Turkish",
     "uk": "Ukrainian",
-    "ur": "Urdu",
     "vi": "Vietnamese",
     "zh": "Chinese",
-    "zu": "Zulu",
 }
+OFFICIAL_LANGUAGES = tuple(code for code in TRAINING_LANGUAGES if code in LANGUAGE_NAMES)
+LANGUAGE_ALIASES = {"no": "nb"}
 
 
 def supported_languages() -> list[dict[str, str]]:
     """Supported vocal language codes with display names, sorted alphabetically by name."""
     return sorted(
-        ({"code": code, "name": LANGUAGE_NAMES.get(code, code)} for code in TRAINING_LANGUAGES),
+        ({"code": code, "name": LANGUAGE_NAMES[code]} for code in OFFICIAL_LANGUAGES),
         key=lambda item: item["name"],
     )
 
@@ -168,10 +151,11 @@ def validate_options(values: dict) -> dict:
         raise ValueError("language must be a string")
     else:
         language = raw_language.strip().lower() or None
+        language = LANGUAGE_ALIASES.get(language, language)
         if language in (None, "auto"):
             language = None
-        elif language not in TRAINING_LANGUAGES:
-            supported = ", ".join(TRAINING_LANGUAGES)
+        elif language not in OFFICIAL_LANGUAGES:
+            supported = ", ".join(OFFICIAL_LANGUAGES)
             raise ValueError(f"Unsupported language {language!r}; supported codes: {supported}")
     if language is not None:
         out["language"] = language
