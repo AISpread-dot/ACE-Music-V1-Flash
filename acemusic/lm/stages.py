@@ -220,7 +220,10 @@ def given_plan_prefix(text, given):
             # A missing field goes before the first field that follows it in the plan.
             later = [f[0] for f in fields if f[1] in PLAN_FIELDS and PLAN_FIELDS.index(f[1]) > PLAN_FIELDS.index(key)]
             cut = min(later) if later else text.index("</think>")
-        return text[:cut] + f"{key}: {given[key]}\n"
+        prefix = text[:cut]
+        if prefix and not prefix.endswith("\n"):
+            prefix += "\n"
+        return prefix + f"{key}: {given[key]}\n"
     return None
 
 

@@ -1,0 +1,127 @@
+name: Fork CLI checks and release
+
+on:
+  push:
+    branches: ['custom/**']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Optional release tag to publish (e.g. v0.1.1-lang1)
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fork-cli-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: Linux checks & parity
+    runs-on: ubuntu-22.04
+    env:
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Check uv.lock with pinned uv
+        run: |
+          version=$(sed -n 's/^const UV_VERSION: &str = "\(.*\)";$/\1/p' src/crates/acemusic/src/runtime.rs)
+          test -n "$version"
+          curl -LsSf "https://astral.sh/uv/$version/install.sh" | env UV_UNMANAGED_INSTALL="$RUNNER_TEMP/uv" sh
+          "$RUNNER_TEMP/uv/uv" lock --check
+      - name: Install Python test dependencies
+        run: python -m pip install --quiet numpy scipy soundfile tinytag pyyaml loguru "py3langid>=0.3,<0.4"
+      - name: Build and check Rust CLI
+        run: |
+          cargo build --locked -p acemusic
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked -p acemusic
+          python src/tools/write_cli_reference.py --check
+      - name: Run Python, Web i18n, and CLI parity tests
+        run: |
+          PYTHONPATH=. python -m unittest discover -s src/tests -t src -p "test_lm_prompt.py"
+          PYTHONPATH=. python -m unittest discover -s src/tests -t src -p "test_engine_boundary.py"
+          PYTHONPATH=. python -m unittest discover -s src/tests -t src -p "test_runtime_install.py"
+          PYTHONPATH=. python -m unittest discover -s src/tests -t src -p "test_native_archive.py"
+          PYTHONPATH=. python -c "import sys; sys.path.insert(0, 'src/tests'); import test_conditions as t; t.test_instrumental_lyrics_are_zxx(); t.test_the_plans_first_code_is_kept(); t.test_missing_or_unknown_is_identified_from_the_lyrics(); t.test_format_condition_never_writes_na()"
+          node --test src/tests/web/locales.test.cjs
+          python src/tests/cli/compatibility.py
+          python src/tests/cli/service.py
+          PYTHONPATH=. python src/tests/cli/http_parity.py
+
+  windows-cli:
+    name: Windows CLI build & package
+    runs-on: windows-latest
+    env:
+      CARGO_INCREMENTAL: '0'
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Check and build release CLI
+        run: |
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked -p acemusic
+          cargo build --locked --release -p acemusic
+          python src/tools/write_cli_reference.py --binary target/release/acemusic.exe --check
+      - name: Package Windows CLI archive
+        run: python src/tools/build_native_archive.py --binary target/release/acemusic.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cli-x86_64-pc-windows-msvc
+          path: |
+            dist/acemusic-windows-amd64.zip
+            dist/acemusic-windows-amd64.zip.sha256
+          if-no-files-found: error
+          compression-level: 0
+
+  release:
+    name: Publish fork release
+    needs: [checks, windows-cli]
+    if: github.event_name == 'workflow_dispatch' && inputs.tag != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /src/tools/install.sh
+            /src/tools/install.ps1
+      - uses: actions/download-artifact@v4
+        with:
+          name: cli-x86_64-pc-windows-msvc
+          path: packages
+      - name: Create or update GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          assets=(src/tools/install.sh src/tools/install.ps1 packages/acemusic-windows-amd64.zip packages/acemusic-windows-amd64.zip.sha256)
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber "${assets[@]}"
+          else
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$TAG" --generate-notes --latest "${assets[@]}"
+          fi
