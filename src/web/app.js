@@ -259,7 +259,7 @@ function onScore(model, edited) {
   if (document.activeElement!==$("abc-source") || edited) $("abc-source").value=model.source;
   $("roll-hint").hidden=model.notes.length>0;
   $("play-score").disabled=!model.limit;
-  $("score-retake").disabled=!modelReady||edited||!model.bars;
+  $("score-retake").disabled=!modelReady||edited||!model.bars||!active?.options?.abc||Boolean(active?.options?.upload);
   showScoreActions();
   showScore(score.wanted?"playing":"paused",score.position,model.limit);
   drawSheet();
@@ -950,6 +950,7 @@ function displayVersion(version, fresh=false) {
   $("roll-hint").hidden=false;
   $("play-score").disabled=true;
   $("score-retake").disabled=true;
+  $("retake-panel").hidden=Boolean(version?.options?.upload);
   $("cut").value=0;
   rawABC="";
   scoreShown=false;
@@ -1099,8 +1100,8 @@ function seedForRetake() {
 $("retake").onclick=()=>control("retake",{seconds:Number($("cut").value),seed:seedForRetake()});
 $("score-audio").onclick=()=>{
   // A score that is not the song's own writing (edited, imported, or transcribed from audio)
-  // makes a new song from the form: a cover.
-  if(score.edited||!active?.options?.abc) {
+  // makes a new song from the form: a cover. An uploaded song has no generation cursor behind it.
+  if(score.edited||!active?.options?.abc||active?.options?.upload) {
     // A cover: the model plans the song from the form and then follows this score.
     startSong({score:score.source,abc:true,music:true});
     return;
@@ -1203,7 +1204,7 @@ function showModelReadiness(info) {
   changeState(active?.status||"idle");
   if(info.busy) $("initialize-model").disabled=$("weight-bits").disabled=true;
   $("retake").disabled=!modelReady||!player.frontier;
-  $("score-retake").disabled=!modelReady||score.edited||!score.model?.bars;
+  $("score-retake").disabled=!modelReady||score.edited||!score.model?.bars||!active?.options?.abc||Boolean(active?.options?.upload);
   showScoreActions();
 }
 
