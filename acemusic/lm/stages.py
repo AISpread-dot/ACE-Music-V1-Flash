@@ -141,7 +141,10 @@ def given_plan_prefix(text, given):
             # A missing field goes before the first field that follows it in the plan.
             later = [f[0] for f in fields if f[1] in PLAN_FIELDS and PLAN_FIELDS.index(f[1]) > PLAN_FIELDS.index(key)]
             cut = min(later) if later else text.index("</think>")
-        return text[:cut] + f"{key}: {given[key]}\n"
+        prefix = text[:cut]
+        if prefix and not prefix.endswith("\n"):
+            prefix += "\n"
+        return prefix + f"{key}: {given[key]}\n"
     return None
 
 
@@ -359,6 +362,8 @@ class LMStages:
                 given[key] = str(int(value) if isinstance(value, float) and value.is_integer() else value)
         if o.get("duration"):
             given["duration"] = format(min(o["duration"], maximum), ".15g")
+        if o.get("language") and not contract.is_instrumental_lyric(o["lyrics"]):
+            given["language"] = o["language"]
         preview = {}
         preview_lines = 0
         generated_tokens = 0
@@ -495,6 +500,8 @@ class LMStages:
                         # A plan longer than the song may be is shortened to the maximum.
                         plan = contract.replace_cot_duration(plan, duration, units_per_second=1)
                         meta = contract.parse_cot_metadata(plan)
+                    if o.get("language") and not contract.is_instrumental_lyric(o["lyrics"]):
+                        meta["language"] = o["language"]
                     condition = {
                         "caption": meta.get("caption") or o["caption"],
                         "lyrics": o["lyrics"],

@@ -4,8 +4,71 @@ import math
 import re
 import secrets
 
+from .lm.conditions import TRAINING_LANGUAGES
 from .lm.contract import MAX_DURATION_SECONDS
 from .solver import default_steps
+
+# Human-readable names for every code in TRAINING_LANGUAGES (ISO 639-1).
+LANGUAGE_NAMES = {
+    "af": "Afrikaans",
+    "ar": "Arabic",
+    "az": "Azerbaijani",
+    "bg": "Bulgarian",
+    "bn": "Bengali",
+    "ca": "Catalan",
+    "cs": "Czech",
+    "da": "Danish",
+    "de": "German",
+    "el": "Greek",
+    "en": "English",
+    "es": "Spanish",
+    "fa": "Persian",
+    "fi": "Finnish",
+    "fr": "French",
+    "he": "Hebrew",
+    "hi": "Hindi",
+    "hr": "Croatian",
+    "hu": "Hungarian",
+    "id": "Indonesian",
+    "is": "Icelandic",
+    "it": "Italian",
+    "ja": "Japanese",
+    "kk": "Kazakh",
+    "ko": "Korean",
+    "la": "Latin",
+    "lt": "Lithuanian",
+    "lv": "Latvian",
+    "ms": "Malay",
+    "nb": "Norwegian Bokmål",
+    "nl": "Dutch",
+    "pa": "Punjabi",
+    "pl": "Polish",
+    "pt": "Portuguese",
+    "ro": "Romanian",
+    "ru": "Russian",
+    "sk": "Slovak",
+    "sr": "Serbian",
+    "sv": "Swedish",
+    "sw": "Swahili",
+    "ta": "Tamil",
+    "te": "Telugu",
+    "th": "Thai",
+    "tl": "Tagalog",
+    "tr": "Turkish",
+    "uk": "Ukrainian",
+    "ur": "Urdu",
+    "vi": "Vietnamese",
+    "zh": "Chinese",
+    "zu": "Zulu",
+}
+
+
+def supported_languages() -> list[dict[str, str]]:
+    """Supported vocal language codes with display names, sorted alphabetically by name."""
+    return sorted(
+        ({"code": code, "name": LANGUAGE_NAMES.get(code, code)} for code in TRAINING_LANGUAGES),
+        key=lambda item: item["name"],
+    )
 
 
 # Default language-model sampling per stage. The window
@@ -98,6 +161,20 @@ def validate_options(values: dict) -> dict:
         raise ValueError("bpm must be finite and between 0.08 and 300")
     for name in ("keyscale", "timesignature"):
         out[name] = str(values.get(name) or "").strip() or None
+    raw_language = values.get("language")
+    if raw_language is None:
+        language = None
+    elif not isinstance(raw_language, str):
+        raise ValueError("language must be a string")
+    else:
+        language = raw_language.strip().lower() or None
+        if language in (None, "auto"):
+            language = None
+        elif language not in TRAINING_LANGUAGES:
+            supported = ", ".join(TRAINING_LANGUAGES)
+            raise ValueError(f"Unsupported language {language!r}; supported codes: {supported}")
+    if language is not None:
+        out["language"] = language
     seed = values.get("seed")
     # No seed, or a negative one (the page's default is -1), draws one here. The drawn value
     # is stored with the session, so the song can be reproduced from its saved inputs.

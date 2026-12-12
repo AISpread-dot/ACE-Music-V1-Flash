@@ -207,6 +207,10 @@ pub fn parser() -> Command {
             .allow_negative_numbers(true)
             .value_parser(value_parser!(f64)),
         )
+        .arg(text(
+            "language",
+            "Vocal language ISO code (e.g. hi, en, ja); omit for auto",
+        ))
         .arg(
             text(
                 "seed",
