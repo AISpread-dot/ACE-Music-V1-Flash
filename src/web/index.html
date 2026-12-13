@@ -116,9 +116,10 @@
         <div id="reference" class="reference">
           <div class="reference-head"><span data-i18n="reference.label">参考歌曲</span><button type="button" id="reference-upload" class="quiet" data-i18n="reference.upload">选择音频文件</button><button type="button" id="reference-clear" class="quiet" hidden data-i18n="reference.clear">移除</button></div>
           <input id="reference-file" type="file" accept="audio/*,.mp3,.wav,.flac,.m4a,.ogg,.aac" hidden>
-          <p id="reference-name" data-i18n="reference.empty">拖入曲库中的歌即可翻唱</p>
+          <p id="reference-name" data-i18n="reference.empty">点击选择或拖入曲库中的歌即可翻唱</p>
           <p id="reference-note" class="hint" role="status"></p>
           <label id="reference-voice-row" class="reference-voice" hidden><span data-i18n="reference.voice">人声音区</span><select id="reference-voice"><option value="0" data-i18n="reference.voiceKeep">保持原唱音区</option><option value="o1" data-i18n="reference.voiceUp">升八度（男声 → 女声）</option><option value="s5" data-i18n="reference.voiceUpFourth">升四度（男声 → 女声）</option><option value="o-1" data-i18n="reference.voiceDown">降八度（女声 → 男声）</option><option value="s-5" data-i18n="reference.voiceDownFourth">降四度（女声 → 男声）</option></select></label>
+          <div id="reference-picker" hidden></div>
         </div>
         <div class="switches" id="input-files">
           <button id="import-inputs" type="button" class="quiet" data-i18n="inputs.import">导入生成参数 JSON</button>
@@ -254,6 +255,7 @@
               <button id="song-dislike" type="button" class="rate" data-i18n-attr="aria-label:song.dislike;title:song.dislike"></button>
               <span id="download-box" class="download" hidden><a id="download" class="link" data-i18n="now.download">下载</a><select id="download-format" data-i18n-attr="aria-label:now.format;title:now.format"><option value="flac">FLAC</option><option value="mp3">MP3</option><option value="wav">WAV</option></select></span>
               <button id="song-score" type="button" data-i18n="song.make_cover" data-i18n-attr="title:song.make_cover.title">翻唱</button>
+              <button id="song-reference" type="button" disabled data-i18n="song.use_reference" data-i18n-attr="title:song.use_reference.title">用这首歌做参考</button>
               <button id="reuse-inputs" type="button" disabled data-i18n="history.reuse">用这些输入再创作</button>
               <button id="export-inputs" type="button" disabled data-i18n="inputs.export">导出生成参数 JSON</button>
               <button id="song-prompt-save" type="button" class="quiet glyph" data-i18n-attr="title:prompts.save_song;aria-label:prompts.save_song"><svg viewBox="0 0 16 16" aria-hidden="true"><path class="i-mark" d="M4.5 2.5h7v11L8 10.6 4.5 13.5z"/><path class="i-done" d="M3.5 8.4 6.6 11.3 12.5 4.8"/></svg></button>
