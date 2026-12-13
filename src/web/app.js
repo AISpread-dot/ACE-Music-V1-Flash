@@ -238,6 +238,8 @@ function showScoreActions() {
   $("song-studio").hidden=$("song-visuals").hidden=$("song-spin").hidden=nonMusic||planOnly(active);
   $("song-studio").disabled=$("song-visuals").disabled=!active||!["complete","stopped"].includes(active.status);
   $("song-spin").disabled=active?.status!=="complete"||!modelReady||wholeSongModel();
+  $("song-reference").hidden=planOnly(active)||lastInfo?.model==="ace-step-1.0";
+  $("song-reference").disabled=!active||active.status!=="complete";
   showGenerate();
 }
 // Only score-based covers wait for transcription.
@@ -1196,6 +1198,11 @@ setupPrompts();
 // Keep this song's description and lyrics as a prompt, named after the song.
 $("song-prompt-save").onclick=()=>{
   if(active) savePrompt({caption:active.options.caption,lyrics:active.options.lyrics,name:$("song-title").value},$("song-prompt-save"));
+};
+$("song-reference").onclick=()=>{
+  if(!active) return;
+  setReference({id:active.id,title:$("song-title").value.trim()||active.song?.title||"",seconds:0});
+  $("reference").scrollIntoView({behavior:"smooth",block:"center"});
 };
 // A portable input file is deliberately separate from session checkpoints and
 // local references. Import fills Create; it never starts a model or submits a job.
@@ -2987,6 +2994,7 @@ function showReference() {
   }
   $("yue2-direct").disabled=cover;
   slot.dataset.filled=String(Boolean(reference));
+  $("reference-picker").hidden=true;
   $("reference-clear").hidden=!reference;
   // Touch browsers have no drag & drop: the button is the only way in there.
   $("reference-upload").hidden=Boolean(reference);
@@ -3052,6 +3060,40 @@ $("abc-paste-use").onclick=()=>{
     $("abc-dialog").close();
   } catch(e) { $("abc-paste-error").textContent=e.message; }
 };
+async function librarySessions() {
+  const rows=[];
+  for(let offset=0;;offset+=20) {
+    const page=await (await api(`/api/sessions?offset=${offset}`)).json();
+    rows.push(...(page.sessions||[]));
+    if(!page.more||offset>=180) break;
+  }
+  return rows;
+}
+async function pickReference() {
+  const picker=$("reference-picker");
+  if(!picker.hidden) { picker.hidden=true; return; }
+  let rows;
+  try { rows=await librarySessions(); }
+  catch(e) { error(e.message); return; }
+  if(!rows.length) return;
+  picker.textContent="";
+  for(const row of rows) {
+    const button=document.createElement("button");
+    button.type="button";
+    button.textContent=`${row.title} · ${clock(row.seconds)}`;
+    button.onclick=()=>{ picker.hidden=true; setReference(row); };
+    picker.append(button);
+  }
+  picker.hidden=false;
+}
+$("reference").addEventListener("click",(e)=>{
+  if(reference||e.target.closest("button, select, input, label")) return;
+  pickReference();
+});
+document.addEventListener("click",(e)=>{
+  const picker=$("reference-picker");
+  if(picker&&!picker.hidden&&!e.target.closest("#reference")) picker.hidden=true;
+});
 async function setReference(song) {
   if(["audiocpp","ace-step-1.0"].includes(lastInfo?.model)) return;
   const selected={...song,abc:"",direct:lastInfo?.model==="ace-step-1.5"};
@@ -3105,7 +3147,7 @@ async function uploadReference(file) {
 }
 $("reference").addEventListener("dragover",(e)=>{
   const {types}=e.dataTransfer;
-  if(!types.includes(SONG_TYPE)&&!types.includes("Files")) return;
+  if(!types.includes(SONG_TYPE)&&!types.includes("Files")&&!types.includes("text/plain")) return;
   e.preventDefault();
   $("reference").dataset.over="true";
 });
@@ -3122,18 +3164,27 @@ $("reference").addEventListener("drop",async(e)=>{
     return;
   }
   const file=e.dataTransfer.files[0];
-  if(!file) return;
-  if(file.type.startsWith("audio/")||/\.(mp3|wav|flac|m4a|ogg|aac)$/i.test(file.name)) {
+  if(file) {
+    if(file.type.startsWith("audio/")||/\.(mp3|wav|flac|m4a|ogg|aac)$/i.test(file.name)) {
+      e.preventDefault();
+      uploadReference(file);
+      return;
+    }
+    if(!/\.abc$/i.test(file.name)||!scoreCovers(lastInfo?.model)) return;
     e.preventDefault();
-    uploadReference(file);
+    try {
+      if(file.size>2_000_000) throw new Error(t("score.too_large"));
+      useScore(await file.text(),file.name.replace(/\.abc$/i,""));
+    } catch(err) { $("reference-note").textContent=serverText(err.message); }
     return;
   }
-  if(!/\.abc$/i.test(file.name)||!scoreCovers(lastInfo?.model)) return;
+  const title=e.dataTransfer.getData("text/plain");
+  if(!title) return;
   e.preventDefault();
   try {
-    if(file.size>2_000_000) throw new Error(t("score.too_large"));
-    useScore(await file.text(),file.name.replace(/\.abc$/i,""));
-  } catch(err) { $("reference-note").textContent=serverText(err.message); }
+    const row=(await librarySessions()).find((item)=>item.title===title);
+    if(row) setReference(row);
+  } catch(err) { error(err.message); }
 });
 
 // Upload a song into the library.
