@@ -242,6 +242,8 @@ function showScoreActions() {
   if(scoreTranscribed) $("score-retake").disabled=true;
   $("score-audio").disabled=wholeSongModel()||!modelReady||!(own||(score.edited&&score.source));
   $("song-score").disabled=!active||active.status!=="complete";
+  $("song-reference").hidden=planOnly(active)||lastInfo?.model==="ace-step-1.0";
+  $("song-reference").disabled=!active||active.status!=="complete";
   showGenerate();
 }
 // Only score-based covers wait for transcription.
@@ -979,6 +981,11 @@ setupPrompts();
 // Keep this song's description and lyrics as a prompt, named after the song.
 $("song-prompt-save").onclick=()=>{
   if(active) savePrompt({caption:active.options.caption,lyrics:active.options.lyrics,name:$("song-title").value},$("song-prompt-save"));
+};
+$("song-reference").onclick=()=>{
+  if(!active) return;
+  setReference({id:active.id,title:$("song-title").value.trim()||active.song?.title||"",seconds:0});
+  $("reference").scrollIntoView({behavior:"smooth",block:"center"});
 };
 // A portable input file is deliberately separate from session checkpoints and
 // local references. Import fills Create; it never starts a model or submits a job.
@@ -2515,6 +2522,7 @@ function showReference() {
   }
   $("yue2-direct").disabled=cover;
   slot.dataset.filled=String(Boolean(reference));
+  $("reference-picker").hidden=true;
   $("reference-clear").hidden=!reference;
   $("output-choice").hidden=wholeSongModel()||Boolean(reference);
   // Only a cover that follows a score can move it to another voice's register.
@@ -2529,6 +2537,40 @@ function showReference() {
   else note.textContent=t("cover.transcribing");
   showGenerate();
 }
+async function librarySessions() {
+  const rows=[];
+  for(let offset=0;;offset+=20) {
+    const page=await (await api(`/api/sessions?offset=${offset}`)).json();
+    rows.push(...(page.sessions||[]));
+    if(!page.more||offset>=180) break;
+  }
+  return rows;
+}
+async function pickReference() {
+  const picker=$("reference-picker");
+  if(!picker.hidden) { picker.hidden=true; return; }
+  let rows;
+  try { rows=await librarySessions(); }
+  catch(e) { error(e.message); return; }
+  if(!rows.length) return;
+  picker.textContent="";
+  for(const row of rows) {
+    const button=document.createElement("button");
+    button.type="button";
+    button.textContent=`${row.title} · ${clock(row.seconds)}`;
+    button.onclick=()=>{ picker.hidden=true; setReference(row); };
+    picker.append(button);
+  }
+  picker.hidden=false;
+}
+$("reference").addEventListener("click",(e)=>{
+  if(reference||e.target.closest("button, select, input, label")) return;
+  pickReference();
+});
+document.addEventListener("click",(e)=>{
+  const picker=$("reference-picker");
+  if(picker&&!picker.hidden&&!e.target.closest("#reference")) picker.hidden=true;
+});
 async function setReference(song) {
   if(["audiocpp","ace-step-1.0"].includes(lastInfo?.model)) return;
   const selected={...song,abc:"",direct:lastInfo?.model==="ace-step-1.5"};
@@ -2559,17 +2601,23 @@ async function setReference(song) {
 }
 $("reference-clear").onclick=()=>{ reference=null; showReference(); };
 $("reference").addEventListener("dragover",(e)=>{
-  if(!e.dataTransfer.types.includes(SONG_TYPE)) return;
+  const types=e.dataTransfer.types;
+  if(!types.includes(SONG_TYPE)&&!types.includes("text/plain")) return;
   e.preventDefault();
   $("reference").dataset.over="true";
 });
 $("reference").addEventListener("dragleave",()=>{ delete $("reference").dataset.over; });
-$("reference").addEventListener("drop",(e)=>{
+$("reference").addEventListener("drop",async(e)=>{
   delete $("reference").dataset.over;
   const data=e.dataTransfer.getData(SONG_TYPE);
-  if(!data) return;
+  if(data) { e.preventDefault(); setReference(JSON.parse(data)); return; }
+  const title=e.dataTransfer.getData("text/plain");
+  if(!title) return;
   e.preventDefault();
-  setReference(JSON.parse(data));
+  try {
+    const row=(await librarySessions()).find((item)=>item.title===title);
+    if(row) setReference(row);
+  } catch(err) { error(err.message); }
 });
 
 // Upload a song into the library.
