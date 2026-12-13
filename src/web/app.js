@@ -401,7 +401,7 @@ $("download").addEventListener("click",()=>nudge("star","song"));
 // The header's own star link counts as the request answered.
 document.querySelector(".top .star").onclick=()=>{ nudgeKind="star"; settleNudge(); };
 let collections={workspaces:[],playlists:[]};
-let workspace=stored("workspace")||"default", playlist="", sort=stored("sort")||"newest";
+let workspace=stored("workspace")||"default", playlist="", sort=stored("sort")||"newest", likedFilter=stored("liked-filter")==="1";
 const workspaceName=(item)=>item.name||t("library.default_workspace");
 function choice(value, text) {
   const option=document.createElement("option");
@@ -415,6 +415,7 @@ function showCollections() {
   $("workspace").replaceChildren(...collections.workspaces.map((item)=>choice(item.id,workspaceName(item))));
   $("workspace").value=workspace;
   $("song-workspace").replaceChildren(...collections.workspaces.map((item)=>choice(item.id,workspaceName(item))));
+  $("move-workspace").replaceChildren(...collections.workspaces.map((item)=>choice(item.id,workspaceName(item))));
   if(active?.song) $("song-workspace").value=active.song.workspace;
   $("playlist-filter").replaceChildren(choice("",t("library.all_songs")),...collections.playlists.map((item)=>choice(item.id,item.name)));
   $("playlist-filter").value=playlist;
@@ -472,6 +473,13 @@ $("workspace").onchange=()=>{ workspace=$("workspace").value; store("workspace",
 $("playlist-filter").onchange=()=>{ playlist=$("playlist-filter").value; loadHistory(); };
 $("sort").value=sort;
 $("sort").onchange=()=>{ sort=$("sort").value; store("sort",sort); loadHistory(); };
+$("liked-filter").setAttribute("aria-pressed",String(likedFilter));
+$("liked-filter").onclick=()=>{
+  likedFilter=!likedFilter;
+  $("liked-filter").setAttribute("aria-pressed",String(likedFilter));
+  store("liked-filter",likedFilter?"1":"");
+  loadHistory();
+};
 function showView(mode) {
   $("history-list").dataset.view=mode;
   document.querySelectorAll("[data-mode]").forEach((button)=>button.setAttribute("aria-pressed",String(button.dataset.mode===mode)));
@@ -546,34 +554,85 @@ $("song-workspace").onchange=()=>updateSong(active.id,{workspace:$("song-workspa
 // In a desktop webview window.confirm can return without displaying a prompt.
 // Only the explicit confirmation button may send a deletion request.
 const deleteDialog=$("delete-song-dialog");
+function askDelete(id, title) {
+  deleteDialog.dataset.session=id;
+  $("delete-song-message").textContent=t("song.delete_confirm",{name:title});
+  deleteDialog.showModal();
+}
 $("delete-song").onclick=()=>{
   if(!active) return;
-  deleteDialog.dataset.session=active.id;
-  $("delete-song-message").textContent=t("song.delete_confirm",{name:$("song-title").value||active.song.title});
-  deleteDialog.showModal();
+  askDelete(active.id,$("song-title").value||active.song.title);
 };
 $("delete-song-cancel").onclick=()=>deleteDialog.close();
 $("delete-song-confirm").onclick=async()=>{
-  const version=active;
+  const id=deleteDialog.dataset.session;
   if(!deleteDialog.open) return;
   deleteDialog.close();
-  if(!version || version.id!==deleteDialog.dataset.session || $("delete-song").disabled) return;
-  $("delete-song").disabled=true;
+  if(!id) return;
+  const isActive=active?.id===id;
+  if(isActive && $("delete-song").disabled) return;
+  if(isActive) $("delete-song").disabled=true;
   try {
     error("");
-    await changeLibrary("delete_song",{id:version.id});
-    versions.delete(version.id);
-    if(reference?.id===version.id) { reference=null; showReference(); }
-    if(active===version) {
+    await changeLibrary("delete_song",{id});
+    versions.delete(id);
+    if(reference?.id===id) { reference=null; showReference(); }
+    if(active?.id===id) {
       autoplay=false;
       showSongFull(false);
       displayVersion(null);
     }
   } catch(e) {
-    if(active===version) $("delete-song").disabled=false;
+    if(active?.id===id) $("delete-song").disabled=false;
     error(e.message);
   }
 };
+const moveDialog=$("move-dialog");
+function openMoveDialog(item) {
+  moveDialog.dataset.session=item.id;
+  $("move-workspace").value=item.workspace||workspace||"default";
+  moveDialog.showModal();
+}
+$("move-cancel").onclick=()=>moveDialog.close();
+$("move-confirm").onclick=async()=>{
+  const id=moveDialog.dataset.session;
+  if(!moveDialog.open) return;
+  moveDialog.close();
+  if(!id) return;
+  try {
+    await updateSong(id,{workspace:$("move-workspace").value});
+  } catch(e) { error(e.message); }
+};
+async function newVersionFromRow(id) {
+  if(!modelReady) return;
+  try {
+    error("");
+    const details=await (await api(`/api/sessions/${id}`)).json();
+    const options={...(details.options||{})};
+    delete options.upload;
+    options.seed=-1;
+    if(!options.workspace) options.workspace=details.song?.workspace||workspace;
+    const wasBusy=["queued","running","pausing"].includes(currentState)||queueActiveCount>0;
+    autoplay=!wasBusy&&Boolean(options.streaming)&&options.music!==false;
+    if(autoplay) player.initialize().catch(()=>{});
+    const before=performance.now();
+    const version=await (await api("/api/sessions",options)).json();
+    if(!wasBusy) {
+      openVersion(version,true);
+      submitted=before;
+    } else {
+      versions.set(version.id,version);
+    }
+    showGenerate();
+    refreshQueue();
+    loadHistory();
+  } catch(e) { error(e.message); }
+}
+document.addEventListener("click",(e)=>{
+  document.querySelectorAll("#history-list .song-menu[open]").forEach((menu)=>{
+    if(!menu.contains(e.target)) menu.open=false;
+  });
+});
 $("change-cover").onclick=()=>$("cover-file").click();
 $("cover-file").onchange=async(event)=>{
   const file=event.target.files[0];
@@ -605,6 +664,7 @@ async function loadHistory(append=false) {
   if(!append) { historyOffset=0; historyDay=undefined; }
   historyLoading=true;
   const params=new URLSearchParams({q:$("history-query").value,offset:historyOffset,workspace,playlist,sort});
+  if(likedFilter) params.set("liked","1");
   try {
     const page=await (await api(`/api/sessions?${params}`)).json();
     if(request!==historyRequest) return;
@@ -678,7 +738,31 @@ async function loadHistory(append=false) {
         button.onclick=()=>rate(item.id,item.rating,value);
         rating.append(button);
       }
-      li.append(play,open,rating);
+      const tools=document.createElement("div"), menu=document.createElement("details"), summary=document.createElement("summary"), items=document.createElement("div");
+      tools.className="song-tools";
+      menu.className="menu song-menu";
+      summary.textContent="⋯";
+      summary.setAttribute("aria-label",item.title);
+      items.className="menu-items";
+      const addAction=(label,handler,{disabled=false,cls=""}={})=>{
+        const btn=document.createElement("button");
+        btn.type="button";
+        btn.textContent=label;
+        if(cls) btn.className=cls;
+        btn.disabled=disabled;
+        btn.onclick=()=>{ menu.open=false; handler(); };
+        items.append(btn);
+      };
+      addAction(t("song.new_version"),()=>newVersionFromRow(item.id),{disabled:!modelReady,cls:"new-version"});
+      addAction(t("song.continue"),()=>{
+        setReference(item);
+        $("reference").scrollIntoView({behavior:"smooth",block:"nearest"});
+      });
+      addAction(t("song.move_workspace"),()=>openMoveDialog(item));
+      addAction(t("song.delete"),()=>askDelete(item.id,item.title),{disabled:["queued","running","pausing"].includes(item.status),cls:"danger"});
+      menu.append(summary,items);
+      tools.append(rating,menu);
+      li.append(play,open,tools);
       list.append(li);
     }
     historyOffset+=page.sessions.length;
@@ -686,7 +770,7 @@ async function loadHistory(append=false) {
     list.querySelectorAll(".day").forEach(showDay);
     $("previous").disabled=!neighbour(-1);
     $("next").disabled=!neighbour(1);
-    $("history-status").textContent=list.children.length?"":t($("history-query").value||playlist?"history.none":"history.empty");
+    $("history-status").textContent=list.children.length?"":t($("history-query").value||playlist||likedFilter?"history.none":"history.empty");
   } catch(e) {
     if(request===historyRequest) $("history-status").textContent=serverText(e.message);
   }
@@ -1309,6 +1393,7 @@ function showModelReadiness(info) {
   if(info.busy) $("initialize-model").disabled=$("weight-bits").disabled=true;
   $("retake").disabled=!modelReady||!player.frontier;
   $("score-retake").disabled=!modelReady||score.edited||!score.model?.bars||!active?.options?.abc||Boolean(active?.options?.upload);
+  document.querySelectorAll("#history-list .new-version").forEach((b)=>b.disabled=!modelReady);
   showScoreActions();
 }
 
