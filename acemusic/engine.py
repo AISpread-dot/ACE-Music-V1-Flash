@@ -1120,12 +1120,13 @@ class Executor:
             path.write_bytes(png(cover_pixels(data.get("seed"), audio)))
             return {"file": path.name}
         if op == "score":
-            if data.get("checkpoint"):
+            if data.get("checkpoint") and not data.get("melody_only"):
                 header = Session.saved_metadata(directory / data["checkpoint"])
                 own = (header.get("state") or {}).get("abc")
                 if own:
+                    clean = own.strip().removesuffix("</abc>").strip()
                     return {
-                        "abc": own.strip(),
+                        "abc": clean,
                         "source": "song",
                         "seconds": len(audio) / 48000,
                     }
@@ -1153,11 +1154,13 @@ class Executor:
                 str(source),
                 "--out",
                 str(folder / "sheetsage2"),
+                *(["--melody-only"] if data.get("melody_only") else []),
             )
             if result.get("abc_error") or not result.get("abc"):
                 raise ValueError(f"SheetSage2 wrote no score: {result.get('abc_error') or 'no ABC'}")
+            clean = result["abc"].strip().removesuffix("</abc>").strip()
             reply = {
-                "abc": result["abc"].strip(),
+                "abc": clean,
                 "source": "sheetsage2",
                 "seconds": len(audio) / 48000,
                 "transcribe_seconds": result["transcribe_seconds"],
