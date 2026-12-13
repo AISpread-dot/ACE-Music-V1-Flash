@@ -279,6 +279,9 @@ impl App {
             if !get("workspace").is_empty() && public_song["workspace"] != get("workspace") {
                 continue;
             }
+            if get("liked") == "1" && public_song["rating"].as_i64().unwrap_or(0) <= 0 {
+                continue;
+            }
             if let Some(members) = &members
                 && !members
                     .as_array()

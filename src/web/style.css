@@ -389,6 +389,9 @@ button svg { pointer-events:none }
 .library-filters select { height:var(--h-tool); font-size:13px }
 #playlist-filter { flex:1; min-width:0 }
 #sort { width:auto }
+#liked-filter { flex:none; color:var(--dim) }
+#liked-filter[aria-pressed=true] { background:var(--text); color:#000 }
+#liked-filter svg { width:16px; height:16px }
 #history-query { border-radius:999px; padding:0 16px }
 #history-list { list-style:none; margin:0; padding:0; overflow:auto; display:grid; gap:4px; align-content:start; scrollbar-width:thin; scrollbar-color:var(--line) transparent }
 .day button { display:flex; align-items:center; gap:10px; width:100%; height:auto; padding:12px 8px 6px; background:transparent; border-radius:10px; color:var(--dim); font-size:12px; font-weight:600; text-align:start }
@@ -400,7 +403,7 @@ button svg { pointer-events:none }
 .text-head { display:flex; align-items:center; justify-content:space-between; margin-bottom:6px }
 .text-head h3 { margin:0 }
 .copy { height:26px; font-size:12px; padding:0 10px }
-.song { display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center; gap:4px; border-radius:var(--r-card); padding-left:8px }
+.song { display:grid; grid-template-columns:auto minmax(0,1fr) auto auto; align-items:center; gap:4px; border-radius:var(--r-card); padding-left:8px }
 .cover-play { position:relative; height:auto; padding:0; background:transparent; border-radius:var(--r-field); line-height:0 }
 .play-mark { position:absolute; inset:0; display:grid; place-items:center; border-radius:inherit; background:rgba(0,0,0,.45); color:#fff; opacity:0 }
 .play-mark svg { width:26px; height:26px }
@@ -424,7 +427,7 @@ button svg { pointer-events:none }
 .song-source[data-model=upload]::before {
   background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23bdbdbd' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M8 10V2m-3.5 3.5L8 2l3.5 3.5M2 10v3a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1v-3'/%3E%3C/svg%3E");
 }
-.song-rate { display:flex; gap:2px; padding-right:8px }
+.song-rate { display:flex; gap:2px; padding-right:8px; order:3 }
 .song-rate .rate { width:30px; height:30px; background:transparent }
 .song-rate .rate:not(:disabled):hover { background:var(--hover) }
 /* Delete sits with the ratings. It shows on the row under the pointer, the focused row and
@@ -433,15 +436,21 @@ button svg { pointer-events:none }
 .song:hover .row-delete,.song:focus-within .row-delete,.song:has([aria-current=true]) .row-delete { opacity:1 }
 .song-rate .row-delete:not(:disabled):hover { color:var(--alarm) }
 @media (hover:none) { .song-rate .row-delete { opacity:1 } }
+.song-menu { order:4; padding-right:8px }
+.song-menu > summary { width:30px; height:30px; justify-content:center; padding:0; background:transparent; color:var(--dim); border-radius:999px; font-size:15px; letter-spacing:1px }
+.song-menu > summary:hover,.song-menu[open] > summary { background:var(--hover); color:var(--text) }
+.song-menu .menu-items { min-width:176px }
 /* Covers: a grid of large covers with the title under each. */
 #history-list[data-view=grid] { grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:14px 12px }
 #history-list[data-view=grid] .day { grid-column:1/-1; padding-bottom:0 }
-#history-list[data-view=grid] .song { grid-template-columns:minmax(0,1fr); align-content:start; padding:8px 8px 10px }
+#history-list[data-view=grid] .song { grid-template-columns:minmax(0,1fr) auto; align-content:start; padding:8px 8px 10px }
+#history-list[data-view=grid] .cover-play,#history-list[data-view=grid] .song-open { grid-column:1/-1 }
 #history-list[data-view=grid] .song-open { padding:8px 2px 4px }
 #history-list[data-view=grid] .cover-play { border-radius:var(--r-card) }
 #history-list[data-view=grid] .cover { width:100%; height:auto; aspect-ratio:1; border-radius:var(--r-card) }
 #history-list[data-view=grid] .play-mark svg { width:44px; height:44px }
-#history-list[data-view=grid] .song-rate { padding:0 }
+#history-list[data-view=grid] .song-rate { padding:0; grid-column:1 }
+#history-list[data-view=grid] .song-menu { grid-column:2; padding-right:0 }
 #history-status { color:var(--dim); font-size:12.5px; min-height:1.2em }
 .history-actions { display:flex; flex-wrap:wrap; gap:8px }
 .history-actions button { height:auto; min-height:var(--h-tool); padding:7px 14px; white-space:normal; text-align:start }
@@ -616,11 +625,14 @@ body.score-expanded { overflow:hidden }
 #directories input { width:100%; font-size:12.5px }
 #service-settings button { justify-self:start; height:34px; padding:0 14px; border:1px solid var(--line); border-radius:var(--r-field); background:transparent }
 #service-settings button:not(:disabled):hover { background:var(--hover) }
-#stopped-dialog,#delete-song-dialog,#switch-dialog { max-width:28rem; padding:24px; border:1px solid var(--line); border-radius:var(--r-panel); background:var(--surface); color:var(--text) }
-#stopped-dialog h2,#delete-song-dialog h2,#switch-dialog h2 { margin:0 0 8px; font-size:18px }
-#delete-song-dialog,#switch-dialog { width:min(28rem,92vw); overflow-wrap:anywhere }
-#delete-song-dialog::backdrop,#switch-dialog::backdrop { background:rgb(0 0 0 / .72) }
-#delete-song-dialog > div,#switch-dialog > div { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:10px; margin-top:22px }
+#stopped-dialog,#delete-song-dialog,#switch-dialog,#move-dialog { max-width:28rem; padding:24px; border:1px solid var(--line); border-radius:var(--r-panel); background:var(--surface); color:var(--text) }
+#stopped-dialog h2,#delete-song-dialog h2,#switch-dialog h2,#move-dialog h2 { margin:0 0 8px; font-size:18px }
+#delete-song-dialog,#switch-dialog,#move-dialog { width:min(28rem,92vw); overflow-wrap:anywhere }
+#delete-song-dialog::backdrop,#switch-dialog::backdrop,#move-dialog::backdrop { background:rgb(0 0 0 / .72) }
+#delete-song-dialog > div,#switch-dialog > div,#move-dialog > div { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:10px; margin-top:22px }
+#move-dialog label { display:grid; gap:8px; margin-top:14px }
+#move-confirm { background:var(--signal); color:var(--on-signal); font-weight:600 }
+#move-confirm:hover { filter:brightness(1.12) }
 #delete-song-confirm { background:var(--alarm); color:var(--base); font-weight:600 }
 #delete-song-confirm:hover { filter:brightness(1.12) }
 #stopped-dialog p { margin:0; color:var(--dim) }
