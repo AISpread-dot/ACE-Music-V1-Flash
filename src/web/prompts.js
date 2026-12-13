@@ -46,6 +46,10 @@ function fill(row) {
   if(form.elements.plan_caption?.value || form.elements.language?.value) $("plan-clear").click();
   form.elements.caption.value=row.caption;
   form.elements.lyrics.value=row.lyrics||"";
+  if($("instrumental")) {
+    $("instrumental").checked=row.language==="instrumental";
+    $("instrumental").dispatchEvent(new Event("change"));
+  }
   previous=row.id;
   $("random").title=[row.name||row.id, row.style, languageName(row.language)].filter(Boolean).join(" · ");
 }

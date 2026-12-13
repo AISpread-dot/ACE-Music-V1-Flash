@@ -1216,8 +1216,10 @@ function applyGenerationInputs(options) {
     else field.value=value??"";
   }
   if(options.sampling && (!options.model||options.model==="flash")) fillSampling(options.sampling);
-  if(options.plan_caption||options.language) $("plan-editor").open=true;
+  if(options.plan_caption) $("plan-editor").open=true;
   $("form").elements.output.value=wholeSongModel()||!options.abc?"audio":options.music?"both":"score";
+  $("instrumental").checked=!String(options.lyrics||"").replace(/\[[^\]]*\]/g," ").trim()&&!options.language;
+  showInstrumental();
   showOutput();
 }
 $("reuse-inputs").onclick=()=>{
@@ -1784,7 +1786,12 @@ function formRequest(form) {
     }
     delete values.plan_caption;
   }
-  if(!values.language) delete values.language;
+  const instrumental=$("instrumental").checked;
+  delete values.instrumental;
+  if(instrumental) {
+    values.lyrics="";
+    delete values.language;
+  } else if(!values.language) delete values.language;
   if(values.plan_caption_prompt) values.plan_caption_prompt=true;
   values.streaming=!form.elements.streaming.disabled&&form.elements.streaming.checked;
   return values;
@@ -2283,6 +2290,8 @@ function showGenerationControls(info) {
     field.disabled=name==="concurrency"?whole:native||step10||info.model==="audiocpp";
     field.closest("label").hidden=field.disabled;
   }
+  form.elements.language.closest("label").hidden=whole;
+  showInstrumental();
   for (const input of [form.elements.duration,form.elements.max_duration]) {
     input.min=native?"1":whole?"10":".08";
     input.max=step10?"240":native?"360":"600";
@@ -2510,6 +2519,14 @@ function showOutput() {
   fields.streaming.disabled=!supportsStreaming(lastInfo) || fields.output.value==="score";
 }
 $("form").querySelectorAll("input[name=output]").forEach((input)=>{ input.onchange=showOutput; });
+function showInstrumental() {
+  const on=$("instrumental").checked;
+  const form=$("form");
+  form.elements.lyrics.disabled=on;
+  form.elements.language.disabled=on||wholeSongModel();
+}
+$("instrumental").onchange=showInstrumental;
+showInstrumental();
 
 // The song column can take the whole window and go back.
 function showSongFull(full) {
