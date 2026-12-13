@@ -970,8 +970,10 @@ fn session_route(
                 }
             }
             if let Some(abc) = score {
+                let clean = abc.trim();
+                let clean = clean.strip_suffix("</abc>").unwrap_or(clean).trim();
                 json!({
-                    "abc": abc.trim(),
+                    "abc": clean,
                     "source": "song",
                     "seconds": job.samples as f64 / 48000.0,
                 })
