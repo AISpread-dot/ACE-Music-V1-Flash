@@ -113,6 +113,8 @@
         <label id="draft-words"><span data-i18n="compose.lyrics">歌词</span><textarea id="draft-lyrics" dir="auto" rows="6" placeholder="[Verse]"></textarea></label>
       </div>
       <form id="form" novalidate>
+        <fieldset class="form-section">
+          <legend data-i18n="compose.cover_section">翻唱参考</legend>
         <div id="reference" class="reference">
           <div class="reference-head"><span data-i18n="reference.label">参考歌曲</span><button type="button" id="reference-upload" class="quiet" data-i18n="reference.upload">选择音频文件</button><button type="button" id="reference-paste" class="quiet" data-i18n="reference.paste">粘贴 ABC</button><button type="button" id="reference-clear" class="quiet" hidden data-i18n="reference.clear">移除</button></div>
           <input id="reference-file" type="file" accept="audio/*,.mp3,.wav,.flac,.m4a,.ogg,.aac" hidden>
@@ -139,6 +141,9 @@
             </div>
           </div>
         </div>
+        </fieldset>
+        <fieldset class="form-section">
+          <legend data-i18n="compose.song_section">歌曲</legend>
         <div class="switches" id="input-files">
           <button id="import-inputs" type="button" class="quiet" data-i18n="inputs.import">导入生成参数 JSON</button>
           <input id="inputs-file" type="file" accept=".json,application/json" hidden>
@@ -162,6 +167,7 @@
           <label class="switch"><span data-i18n="compose.instrumental">纯音乐</span><input type="checkbox" role="switch" id="instrumental" name="instrumental"></label>
           <label class="switch" id="streaming-choice"><span data-i18n="compose.streaming">流式</span><input type="checkbox" role="switch" name="streaming" checked></label>
         </div>
+<<<<<<< HEAD
         <details class="advanced" id="plan-editor">
           <summary><span id="plan-title" data-i18n="plan.edit">编辑 Plan</span><span id="timing-title" hidden data-i18n="compose.duration"></span></summary>
           <fieldset id="plan-fields">
@@ -181,6 +187,9 @@
             <label><span data-i18n="compose.time">拍号</span><input name="timesignature" data-i18n-attr="placeholder:compose.time.placeholder"></label>
           </div>
         </details>
+=======
+        </fieldset>
+>>>>>>> 75be7c1 (Regroup Compose form into Cover and Song sections)
         <details class="advanced"><summary data-i18n="compose.settings">高级设置</summary>
         <div class="fields">
           <label><span data-i18n="compose.seed">Seed（-1 为随机）</span><input name="seed" type="number" min="-1" value="-1"></label>
