@@ -17,6 +17,7 @@ let active, epoch = 0, mode;
 let modelReady = false;
 let rawABC = "";
 let reference = null;   // Source audio for 1.5, an ABC score for Flash and YuE2.
+const cleanABC=(text)=>String(text||"").replace(/\s*<\/abc>\s*$/,"").trim();
 const SONG_TYPE = "application/x-ace-song";   // a library song being dragged
 // Language-model sampling: the defaults come from the service, once; the listener's changes stay.
 let samplingDefaults=null;
@@ -1906,6 +1907,7 @@ function displayVersion(version, fresh=false) {
   rawABC="";
   scoreShown=false;
   scoreTranscribed=false;
+  $("score-note").textContent="";
   clearTimeout(scoreTimer); scoreTimer=undefined;
   scorePending=undefined;
   resetNativePlayback();
@@ -1922,11 +1924,12 @@ function displayVersion(version, fresh=false) {
   if(planOnly(version)) $("reuse-inputs").disabled=true;
 }
 
-async function control(action, payload={}) {
+async function control(action, payload={}, noteEl=null) {
   if(!active||(!modelReady&&(action==="resume"||action==="retake"))) return;
   const token=epoch;
   try {
     error("");
+    if(noteEl) noteEl.textContent="";
     const response=await (await api(`/api/sessions/${active.id}/${action}`,payload)).json();
     if(token!==epoch) return;
     if(action==="retake") openVersion(response,true);
@@ -1937,7 +1940,10 @@ async function control(action, payload={}) {
       watch(active,++epoch,active.cursor,true);
     }
   } catch(e) {
-    if(token===epoch) error(e.message);
+    if(token===epoch) {
+      error(e.message);
+      if(noteEl) noteEl.textContent=serverText(e.message);
+    }
   }
 }
 
@@ -1960,6 +1966,7 @@ $("form").addEventListener("submit",(e)=>{
   }
   startSong(extra);
 });
+<<<<<<< HEAD
 // Use the same inputs for preview, generation and draft export.
 function formRequest(form) {
   const values=Object.fromEntries(new FormData(form));
@@ -1993,21 +2000,31 @@ $("plan-clear").onclick=()=>{
   }
   fields.plan_caption_prompt.checked=false;
 };
-$("plan-preview").onclick=()=>{
-  if(!reference&&!wholeSongModel()) startSong({abc:false,music:false,batch:1,streaming:false},true);
+  $("plan-preview").onclick=()=>{
+  if(!reference&&!wholeSongModel()) startSong({abc:false,music:false,batch:1,streaming:false},{preview:true});
 };
 
 // A preview overrides the output mode for this request only.
-async function startSong(extra={},preview=false) {
+async function startSong(extra={}, {preview=false, noteEl=null}={}) {
   if(!modelReady) return;
   const form=$("form");
   // Cap long requests before the browser checks the rest of the form.
   for (const field of [form.elements.duration, form.elements.max_duration]) {
     if (field.validity.rangeOverflow) field.value = field.max;
   }
-  if(!form.reportValidity()) return;
+  if(!form.reportValidity()) {
+    const bad=form.querySelector(":invalid");
+    if(bad) {
+      if(noteEl) noteEl.textContent=bad.validationMessage;
+      bad.scrollIntoView({behavior:"smooth",block:"center"});
+      bad.focus({preventScroll:true});
+      form.reportValidity();
+    }
+    return;
+  }
   try {
     error("");
+    if(noteEl) noteEl.textContent="";
     const values={...formRequest(form),workspace,...extra};
     const snapshot=preview?JSON.stringify([...new FormData(form)]):null;
     $("plan-preview").disabled=true;
@@ -2029,7 +2046,11 @@ async function startSong(extra={},preview=false) {
     showGenerate();
     loadHistory();       // a batch queues further songs; they are listed in the history
     refreshQueue();
-  } catch(err) { error(err.message); changeState(active?.status||"idle"); }
+  } catch(err) {
+    error(err.message);
+    if(noteEl) noteEl.textContent=serverText(err.message);
+    changeState(active?.status||"idle");
+  }
 }
 
 async function songSummary(id) {
@@ -2185,17 +2206,16 @@ $("compare-switch").onclick=async()=>{
   syncCompare();
 };
 $("score-audio").onclick=()=>{
-  // A score that is not the song's own writing (edited, imported, or transcribed from audio)
-  // makes a new song from the form: a cover.
-  if(score.edited||!modelScore()) {
-    // A cover: the model plans the song from the form and then follows this score.
-    startSong({score:score.source,abc:true,music:true});
+  // Score-only songs finish audio via retake; existing audio, edited, imported, or uploaded
+  // scores start a cover from the Compose form using this score.
+  const cleanScore=cleanABC(score.source||rawABC);
+  if(!score.edited && modelScore() && !active?.options?.music) {
+    autoplay=true;
+    player.initialize().catch((e)=>console.error(e));
+    control("retake",{abc_prefix:cleanScore,seed:active.options.seed,music:true},$("score-note"));
     return;
   }
-  // The audio starts by itself; its output has to be started inside this click.
-  autoplay=true;
-  player.initialize().catch((e)=>console.error(e));
-  control("retake",{abc_prefix:rawABC,seed:active.options.seed,music:true});
+  startSong({score:cleanScore,abc:true,music:true},{noteEl:$("score-note")});
 };
 $("score-retake").onclick=()=>{
   try { control("retake",{abc_prefix:score.retakePrefix(),seed:seedForRetake()}); }
@@ -3150,12 +3170,15 @@ async function showSongScore() {
   try {
     const result=await songScore(id,showSongScore);
     if(!result||active?.id!==id) return;
-    rawABC=result.abc;
+    const abc=cleanABC(result.abc);
+    rawABC=abc;
     if(result.source!=="song") scoreTranscribed=true;
-    score.update(result.abc,true,false);
+    score.update(abc,true,false);
     $("score-panel").open=true;
     $("score-panel").scrollIntoView({behavior:motion.checked?"instant":"smooth",block:"start"});
-    error(t(result.source==="song"?"cover.own":"cover.ready",{took:result.transcribe_seconds}));
+    const message=t(result.source==="song"?"cover.own":"cover.ready",{took:result.transcribe_seconds});
+    $("score-note").textContent=message;
+    error(message);
   } catch(e) { error(e.message); }
   finally { showScoreActions(); }
 }
