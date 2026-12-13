@@ -53,11 +53,14 @@ jobs:
       - name: Run Python, Web i18n, and CLI parity tests
         run: |
           PYTHONPATH=. python -m unittest discover -s src/tests -t src -p "test_lm_prompt.py"
+          PYTHONPATH=. python -m unittest discover -s src/tests -t src -p "test_cover.py"
           PYTHONPATH=. python -m unittest discover -s src/tests -t src -p "test_engine_boundary.py"
           PYTHONPATH=. python -m unittest discover -s src/tests -t src -p "test_runtime_install.py"
           PYTHONPATH=. python -m unittest discover -s src/tests -t src -p "test_native_archive.py"
           PYTHONPATH=. python -c "import sys; sys.path.insert(0, 'src/tests'); import test_conditions as t; t.test_instrumental_lyrics_are_zxx(); t.test_the_plans_first_code_is_kept(); t.test_missing_or_unknown_is_identified_from_the_lyrics(); t.test_format_condition_never_writes_na()"
           node --test src/tests/web/locales.test.cjs
+          node --test src/tests/web/sessions.test.cjs
+          node --test src/tests/web/launch.test.cjs
           TZ=Asia/Shanghai python src/tests/cli/compatibility.py
           python src/tests/cli/service.py
 
