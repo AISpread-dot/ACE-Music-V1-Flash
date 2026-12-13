@@ -251,7 +251,7 @@ function showGenerate() {
   const queueBusy=busy||queueActiveCount>0;
   $("plan-preview").disabled=busy||!modelReady||Boolean(reference)||$("plan-fields").disabled;
   $("export-form").disabled=Boolean(reference);
-  $("generate").disabled=!modelReady||Boolean(reference&&!reference.direct&&!reference.abc);
+  $("generate").disabled=!modelReady||Boolean(reference&&!reference.direct&&!reference.abc&&!reference.styleOnly);
   if($("generate").dataset.i18n!=="model.offline.button") {
     $("generate").textContent=t(queueBusy?"compose.add_queue":"compose.generate");
   }
@@ -1286,7 +1286,8 @@ $("song-prompt-save").onclick=()=>{
 };
 $("song-reference").onclick=()=>{
   if(!active) return;
-  setReference({id:active.id,title:$("song-title").value.trim()||active.song?.title||"",seconds:0});
+  const seconds=player.limit||score.model?.limit||active.options?.duration||0;
+  setReference({id:active.id,title:$("song-title").value.trim()||active.song?.title||"",seconds});
   $("reference").scrollIntoView({behavior:"smooth",block:"center"});
 };
 // A portable input file is deliberately separate from session checkpoints and
@@ -1953,20 +1954,22 @@ $("form").addEventListener("submit",(e)=>{
   // transcribed duration here, since they never send the original ID.
   if(!reference) { startSong(); return; }
   if(reference.direct) { startSong({reference_id:reference.id,abc:false,music:true}); return; }
-  if(!reference.abc) return;
-  const extra={score:reference.abc,abc:true,music:true};
-  // Another voice can sing it: a man's song an octave or a fourth higher for a woman, a
-  // woman's lower for a man. "o" moves the vocal line by octaves, "s" the whole score by semitones.
-  const shift=$("reference-voice").value, amount=Number(shift.slice(1))||0;
-  if(shift[0]==="o"&&amount) extra.score_octaves=amount;
-  if(shift[0]==="s"&&amount) extra.score_semitones=amount;
-  if(!$("form").elements.duration.value) {
+  if(!reference.abc&&!reference.styleOnly) return;
+  const extra={};
+  if(reference.seconds>0&&!$("form").elements.duration.value) {
     extra.duration=lastInfo?.model==="yue2" ? Math.min(360,Math.max(1,Math.ceil(reference.seconds))) :
       Math.round(reference.seconds*100)/100;
   }
+  if(!reference.styleOnly) {
+    Object.assign(extra,{score:reference.abc,abc:true,music:true});
+    // Another voice can sing it: a man's song an octave or a fourth higher for a woman, a
+    // woman's lower for a man. "o" moves the vocal line by octaves, "s" the whole score by semitones.
+    const shift=$("reference-voice").value, amount=Number(shift.slice(1))||0;
+    if(shift[0]==="o"&&amount) extra.score_octaves=amount;
+    if(shift[0]==="s"&&amount) extra.score_semitones=amount;
+  }
   startSong(extra);
 });
-<<<<<<< HEAD
 // Use the same inputs for preview, generation and draft export.
 function formRequest(form) {
   const values=Object.fromEntries(new FormData(form));
@@ -2922,6 +2925,7 @@ function renderText() {
   drawTimeline();
   showLyrics();
   showCollections();
+  showStrength();
   showServiceLog();
   if(mode==="live") { loadHistory(); refreshQueue(); }
 }
@@ -3153,8 +3157,8 @@ $("cover-check").onclick=async()=>{
 };
 // The score of a library song, transcribed by SheetSage2 if it has none. Resolves to null when
 // SheetSage2 still has to be installed: the action runs again after the install.
-async function songScore(id, retry) {
-  const response=await fetch(`/api/sessions/${id}/score`,{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});
+async function songScore(id, retry, melody=false) {
+  const response=await fetch(`/api/sessions/${id}/score`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(melody?{melody_only:true}:{})});
   const body=await response.json().catch(()=>({}));
   if(response.status===409&&body.install) { error(""); askInstall(retry); return null; }
   if(!response.ok) throw new Error(body.error||t("error.request",{status:response.status}));
@@ -3210,8 +3214,13 @@ function showReference() {
   $("reference-upload").hidden=Boolean(reference);
   $("output-choice").hidden=wholeSongModel()||Boolean(reference);
   // Only a cover that follows a score can move it to another voice's register.
-  $("reference-voice-row").hidden=!reference?.abc;
+  $("reference-voice-row").hidden=!reference?.abc||Boolean(reference?.styleOnly);
   if(!reference) $("reference-voice").value="0";
+  $("cover-strength").hidden=!reference||Boolean(reference.direct);
+  if(!reference||reference.direct) {
+    $("strength-help").hidden=true;
+    $("strength-info").setAttribute("aria-expanded","false");
+  }
   if(reference) $("reference-name").textContent=reference.title;
   else applyStatic(slot);
   // A score can be pasted for the models that cover a score; 1.5 covers the audio itself.
@@ -3227,6 +3236,7 @@ function showReference() {
   const note=$("reference-note");
   if(!reference) note.textContent="";
   else if(reference.direct) note.textContent=t("reference.audio");
+  else if(reference.styleOnly) note.textContent=t("reference.style",{seconds:Math.round(reference.seconds||0)});
   else if(reference.abc) note.textContent=t("reference.ready",{seconds:Math.round(reference.seconds)});
   else note.textContent=t("cover.transcribing");
   showGenerate();
@@ -3304,26 +3314,53 @@ document.addEventListener("click",(e)=>{
   const picker=$("reference-picker");
   if(picker&&!picker.hidden&&!e.target.closest("#reference")) picker.hidden=true;
 });
+const STRENGTHS=["literal","melody","style"];
+const coverStrength=()=>STRENGTHS[Math.min(2,Math.max(0,Number($("strength-range").value)||0))];
+function showStrength() {
+  const value=Math.min(2,Math.max(0,Number($("strength-range").value)||0));
+  $("strength-name").textContent=t(`cover.strength.${STRENGTHS[value]}.short`);
+  document.querySelectorAll(".strength-stops button").forEach((button)=>button.setAttribute("aria-pressed",String(Number(button.dataset.strength)===value)));
+}
+async function bringReferenceInputs(song, includeCaption=false) {
+  const lyrics=$("form").elements.lyrics;
+  const caption=$("form").elements.caption;
+  const needLyrics=!lyrics.disabled&&!lyrics.value.trim();
+  const needCaption=includeCaption&&!caption.value.trim();
+  const needSeconds=includeCaption&&!(song.seconds>0);
+  if(!needLyrics&&!needCaption&&!needSeconds) return;
+  const details=await api(`/api/sessions/${song.id}`).then((response)=>response.json()).catch(()=>null);
+  if(reference?.id!==song.id||!details?.options) return;
+  if(needLyrics&&details.options.lyrics) lyrics.value=details.options.lyrics;
+  if(needCaption&&details.options.caption) caption.value=details.options.caption;
+  if(needSeconds&&Number(details.options.duration)>0) reference.seconds=Number(details.options.duration);
+}
 async function setReference(song) {
   if(["audiocpp","ace-step-1.0"].includes(lastInfo?.model)) return;
   const selected={...song,abc:"",direct:lastInfo?.model==="ace-step-1.5"};
   reference=selected;
   showReference();
   try {
-    if(!selected.direct) {
-      const result=await songScore(song.id,()=>setReference(song));
+    if(selected.direct) {
+      await bringReferenceInputs(song,false);
       if(reference!==selected) return;
-      if(!result) { reference=null; showReference(); return; }
-      selected.abc=result.abc;
-      selected.seconds=result.seconds;
+      showReference();
+      return;
     }
-    // A late transcription or lyrics lookup must not overwrite a newer choice.
-    const lyrics=$("form").elements.lyrics;
-    if(!lyrics.value.trim()) {
-      const details=await api(`/api/sessions/${song.id}`).then((response)=>response.json()).catch(()=>null);
+    const strength=coverStrength();
+    if(strength==="style") {
+      selected.styleOnly=true;
+      await bringReferenceInputs(song,true);
       if(reference!==selected) return;
-      if(!lyrics.value.trim() && details?.options?.lyrics) lyrics.value=details.options.lyrics;
+      showReference();
+      return;
     }
+    const result=await songScore(song.id,()=>setReference(song),strength==="melody");
+    if(reference!==selected) return;
+    if(!result) { reference=null; showReference(); return; }
+    selected.abc=cleanABC(result.abc);
+    selected.seconds=result.seconds;
+    await bringReferenceInputs(song,false);
+    if(reference!==selected) return;
     showReference();
   } catch(e) {
     if(reference!==selected) return;
@@ -3332,6 +3369,18 @@ async function setReference(song) {
     $("reference-note").textContent=serverText(e.message);
   }
 }
+const strengthChanged=()=>{ if(reference) setReference({id:reference.id,title:reference.title,seconds:reference.seconds||0}); };
+$("strength-range").oninput=showStrength;
+$("strength-range").onchange=strengthChanged;
+for(const button of document.querySelectorAll(".strength-stops button")) {
+  button.onclick=()=>{ $("strength-range").value=button.dataset.strength; showStrength(); strengthChanged(); };
+}
+$("strength-info").onclick=()=>{
+  const next=$("strength-help").hidden;
+  $("strength-help").hidden=!next;
+  $("strength-info").setAttribute("aria-expanded",String(next));
+};
+showStrength();
 $("reference-clear").onclick=()=>{ reference=null; showReference(); };
 // Choose a file instead of dragging one in: iOS Safari and other touch browsers have no drag & drop.
 $("reference-upload").onclick=()=>$("reference-file").click();
