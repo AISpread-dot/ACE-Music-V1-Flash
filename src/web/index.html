@@ -90,12 +90,14 @@
         </div>
         <label><span data-i18n="compose.caption">描述</span><textarea dir="auto" name="caption" rows="5" required data-i18n-attr="placeholder:compose.caption.placeholder"></textarea></label>
         <label><span data-i18n="compose.lyrics">歌词</span><textarea dir="auto" name="lyrics" rows="9" placeholder="[Verse]"></textarea></label>
+        <label><span data-i18n="compose.language">人声语言</span><select name="language"><option value="" data-i18n="compose.auto">自动</option></select></label>
         <div class="switches">
           <div class="segment" id="output-choice" role="radiogroup" data-i18n-attr="aria-label:compose.output">
             <label><input type="radio" name="output" value="audio" checked><span data-i18n="compose.audio_only">音频</span></label>
             <label><input type="radio" name="output" value="both"><span data-i18n="compose.score_audio">乐谱 + 音频</span></label>
             <label><input type="radio" name="output" value="score"><span data-i18n="compose.score_only">乐谱</span></label>
           </div>
+          <label class="switch"><span data-i18n="compose.instrumental">纯音乐</span><input type="checkbox" role="switch" id="instrumental" name="instrumental"></label>
           <label class="switch"><span data-i18n="compose.streaming">流式</span><input type="checkbox" role="switch" name="streaming" checked></label>
         </div>
         <details class="advanced"><summary data-i18n="compose.settings">高级设置</summary>
@@ -107,7 +109,6 @@
           <label><span data-i18n="compose.bpm">BPM</span><input name="bpm" type="number" min="1" max="300" data-i18n-attr="placeholder:compose.auto"></label>
           <label><span data-i18n="compose.key">调性</span><input name="keyscale" data-i18n-attr="placeholder:compose.key.placeholder"></label>
           <label><span data-i18n="compose.time">拍号</span><input name="timesignature" data-i18n-attr="placeholder:compose.time.placeholder"></label>
-          <label><span data-i18n="compose.language">人声语言</span><select name="language"><option value="" data-i18n="compose.auto">自动</option></select></label>
         </div>
         <p class="group" data-i18n="compose.advanced">采样与接缝</p><div class="fields">
           <label><span data-i18n="compose.sampler">DiT 求解器</span><select name="sampler"><option value="ab3">AB3</option><option value="euler16">Euler</option></select></label>
