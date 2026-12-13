@@ -182,10 +182,15 @@ function showScoreActions() {
   $("song-reference").disabled=!active||active.status!=="complete";
   showGenerate();
 }
-// With a reference song, the cover waits for that song's score.
+// With a reference song, the cover waits for that song's score. Running songs never block
+// Generate: submitting while busy appends the new song to the queue.
+let queueTimer = 0, queueActiveCount = 0;
 function showGenerate() {
-  const busy=["queued","running","pausing"].includes(currentState);
-  $("generate").disabled=busy||!modelReady||Boolean(reference&&!reference.abc);
+  $("generate").disabled=!modelReady||Boolean(reference&&!reference.abc);
+  if($("generate").dataset.i18n!=="model.offline.button") {
+    const busy=["queued","running","pausing"].includes(currentState)||queueActiveCount>0;
+    $("generate").textContent=t(busy?"compose.add_queue":"compose.generate");
+  }
 }
 // Set when a cover was clicked: play as soon as the song's first audio is here.
 let autoplay=false;
@@ -950,6 +955,7 @@ async function watch(version, token, cursor=0, replay=false) {
         if(SETTLED.includes(data.status)) {
           changeState(data.status);
           loadHistory();
+          if(typeof refreshQueue==="function") refreshQueue();
           break;
         }
       }
@@ -1074,17 +1080,100 @@ async function startSong(extra={}) {
     values.workspace=workspace;
     values.streaming=form.elements.streaming.checked;
     Object.assign(values,extra);
+    const wasBusy=["queued","running","pausing"].includes(currentState)||queueActiveCount>0;
     $("generate").disabled=true;
     // A streamed song starts playing by itself when its first audio arrives; the audio
     // output has to be started here, inside the click.
-    autoplay=values.streaming&&values.music;
+    autoplay=!wasBusy&&values.streaming&&values.music;
     if(autoplay) player.initialize().catch((e)=>console.error(e));
     const before=performance.now();
     const version=await (await api("/api/sessions",values)).json();
-    openVersion(version,true);
-    submitted=before;
+    if(!wasBusy) {
+      openVersion(version,true);
+      submitted=before;
+    } else {
+      versions.set(version.id,version);
+    }
+    showGenerate();
     loadHistory();       // a batch queues further songs; they are listed in the history
+    refreshQueue();
   } catch(err) { error(err.message); changeState(active?.status||"idle"); }
+}
+
+async function songSummary(id) {
+  if(versions.has(id)) return versions.get(id);
+  try {
+    const data=await (await api(`/api/sessions/${id}`)).json();
+    versions.set(id,data);
+    return data;
+  } catch { return null; }
+}
+async function refreshQueue() {
+  clearTimeout(queueTimer);
+  queueTimer=0;
+  if(mode!=="live") return;
+  try {
+    const info=await (await api("/api/info")).json();
+    const running=info.running||[];
+    const queued=info.queued||[];
+    queueActiveCount=running.length+queued.length;
+    showGenerate();
+    const strip=$("queue-strip");
+    if(!queueActiveCount) {
+      strip.hidden=true;
+      strip.replaceChildren();
+      return;
+    }
+    const items=await Promise.all([
+      ...running.map(async(id)=>({id,state:"running",data:await songSummary(id)})),
+      ...queued.map(async(id)=>({id,state:"queued",data:await songSummary(id)})),
+    ]);
+    const list=document.createElement("ul");
+    list.className="queue-list";
+    for(const item of items) {
+      const li=document.createElement("li");
+      li.className="queue-item";
+      li.dataset.state=item.state;
+      const open=document.createElement("button");
+      open.type="button";
+      open.className="queue-open";
+      const badge=document.createElement("span");
+      badge.className="queue-state";
+      badge.textContent=statusText(item.state);
+      const name=document.createElement("span");
+      name.className="queue-title";
+      name.textContent=item.data?.song?.title||item.data?.options?.caption||item.id.slice(0,8);
+      open.append(badge,name);
+      open.onclick=async()=>{
+        autoplay=false;
+        try { openVersion(await (await api(`/api/sessions/${item.id}`)).json()); }
+        catch(e) { error(e.message); }
+      };
+      const cancel=document.createElement("button");
+      cancel.type="button";
+      cancel.className="quiet queue-cancel";
+      cancel.textContent=t("queue.cancel");
+      cancel.onclick=async()=>{
+        cancel.disabled=true;
+        try {
+          await api(`/api/sessions/${item.id}/stop`,{});
+          loadHistory();
+          refreshQueue();
+        } catch(e) {
+          cancel.disabled=false;
+          error(e.message);
+        }
+      };
+      li.append(open,cancel);
+      list.append(li);
+    }
+    const head=document.createElement("div");
+    head.className="queue-head";
+    head.textContent=`${t("queue.title")} (${queueActiveCount})`;
+    strip.replaceChildren(head,list);
+    strip.hidden=false;
+    queueTimer=setTimeout(refreshQueue,1500);
+  } catch { /* retry on next submit or poll */ }
 }
 // Songs per run: the stepper beside Generate.
 for(const step of document.querySelectorAll(".count .step")) step.onclick=()=>{
@@ -1402,7 +1491,7 @@ function renderText() {
   showLyrics();
   showCollections();
   showServiceLog();
-  if(mode==="live") loadHistory();
+  if(mode==="live") { loadHistory(); refreshQueue(); }
 }
 $("language").onchange=()=>{ setLanguage($("language").value); renderText(); };
 applyStatic();
@@ -1421,6 +1510,7 @@ try {
     setMetadata({});
     await loadLibrary();
     loadHistory();
+    refreshQueue();
     if(["warming","profiling"].includes(info.readiness)) void waitForModel();
     const session=new URLSearchParams(window.location.search).get("session");
     if(session && /^[0-9a-f]{32}$/.test(session)) {
