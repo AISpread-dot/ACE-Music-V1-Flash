@@ -82,6 +82,8 @@
         <button type="button" id="prompt-save" class="quiet glyph" data-i18n-attr="title:prompts.save;aria-label:prompts.save"><svg viewBox="0 0 16 16" aria-hidden="true"><path class="i-mark" d="M4.5 2.5h7v11L8 10.6 4.5 13.5z"/><path class="i-done" d="M3.5 8.4 6.6 11.3 12.5 4.8"/></svg></button>
       </div></div>
       <form id="form" novalidate>
+        <fieldset class="form-section">
+          <legend data-i18n="compose.cover_section">翻唱参考</legend>
         <div id="reference" class="reference">
           <div class="reference-head"><span data-i18n="reference.label">参考歌曲</span><button type="button" id="reference-clear" class="quiet" hidden data-i18n="reference.clear">移除</button></div>
           <p id="reference-name" data-i18n="reference.empty">点击选择或拖入曲库中的歌即可翻唱</p>
@@ -106,6 +108,9 @@
             </div>
           </div>
         </div>
+        </fieldset>
+        <fieldset class="form-section">
+          <legend data-i18n="compose.song_section">歌曲</legend>
         <label><span data-i18n="compose.caption">描述</span><textarea dir="auto" name="caption" rows="5" required data-i18n-attr="placeholder:compose.caption.placeholder"></textarea></label>
         <label><span data-i18n="compose.lyrics">歌词</span><textarea dir="auto" name="lyrics" rows="9" placeholder="[Verse]"></textarea></label>
         <label><span data-i18n="compose.language">人声语言</span><select name="language"><option value="" data-i18n="compose.auto">自动</option></select></label>
@@ -118,6 +123,7 @@
           <label class="switch"><span data-i18n="compose.instrumental">纯音乐</span><input type="checkbox" role="switch" id="instrumental" name="instrumental"></label>
           <label class="switch"><span data-i18n="compose.streaming">流式</span><input type="checkbox" role="switch" name="streaming" checked></label>
         </div>
+        </fieldset>
         <details class="advanced"><summary data-i18n="compose.settings">高级设置</summary>
         <p class="group" data-i18n="compose.options">Seed、并发、长度与节拍</p><div class="fields">
           <label><span data-i18n="compose.seed">Seed（-1 为随机）</span><input name="seed" type="number" min="-1" value="-1"></label>
