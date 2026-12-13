@@ -213,6 +213,8 @@ form { display:grid; gap:18px }
 .switch input:focus-visible { outline:2px solid var(--signal); outline-offset:2px }
 .switch:has(input:disabled) { opacity:.45; cursor:default }
 .switch input:disabled { cursor:default }
+form label:has(> textarea:disabled),form label:has(> select:disabled) { opacity:.45 }
+form textarea:disabled,form select:disabled { cursor:default }
 /* The action row: one height, one quiet fill; Generate is the only filled colour and the only word. */
 .actions > * { height:44px }
 #generation-progress {
