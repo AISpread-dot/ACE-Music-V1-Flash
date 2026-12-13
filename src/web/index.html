@@ -109,6 +109,7 @@
         </div>
         <label><span data-i18n="compose.caption">描述</span><textarea dir="auto" name="caption" rows="5" required data-i18n-attr="placeholder:compose.caption.placeholder"></textarea></label>
         <label><span data-i18n="compose.lyrics">歌词</span><textarea dir="auto" name="lyrics" rows="9" placeholder="[Verse]"></textarea></label>
+        <label><span data-i18n="compose.language">人声语言</span><select name="language"><option value="" data-i18n="compose.auto">自动</option></select></label>
         <div class="switches" id="flash-output">
           <fieldset class="segment" id="yue2-plan" hidden disabled role="radiogroup" aria-label="YuE2 · ABC">
             <label><input type="radio" name="yue2_cot" value="full" checked><span data-i18n="compose.yue2_full">旋律 + 和弦</span></label>
@@ -120,6 +121,7 @@
             <label><input type="radio" name="output" value="both"><span data-i18n="compose.score_audio">乐谱 + 音频</span></label>
             <label><input type="radio" name="output" value="score"><span data-i18n="compose.score_only">乐谱</span></label>
           </div>
+          <label class="switch"><span data-i18n="compose.instrumental">纯音乐</span><input type="checkbox" role="switch" id="instrumental" name="instrumental"></label>
           <label class="switch" id="streaming-choice"><span data-i18n="compose.streaming">流式</span><input type="checkbox" role="switch" name="streaming" checked></label>
         </div>
         <details class="advanced" id="plan-editor">
@@ -132,7 +134,6 @@
             <p class="hint" data-i18n="plan.hint">预览只在曲库保存方案。编辑后点击生成，才会制作歌曲。</p>
             <label><span data-i18n="meta.caption">描述</span><textarea name="plan_caption" dir="auto" rows="4" maxlength="2048" data-i18n-attr="placeholder:compose.auto"></textarea></label>
             <label class="switch"><span data-i18n="plan.prompt">后续生成也用这段描述替换原提示词</span><input type="checkbox" role="switch" name="plan_caption_prompt"></label>
-            <label><span data-i18n="compose.language">人声语言</span><select name="language"><option value="" data-i18n="compose.auto">自动</option></select></label>
           </fieldset>
           <div class="fields">
             <label><span data-i18n="compose.duration">目标长度（秒）</span><input name="duration" type="number" min=".08" max="600" step=".01" data-i18n-attr="placeholder:compose.auto"></label>
