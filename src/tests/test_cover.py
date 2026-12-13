@@ -72,6 +72,59 @@ class UploadedSongTest(unittest.TestCase):
             self.assertEqual(restored.timeline.committed, len(audio))
             self.assertEqual(restored.status, "complete")
 
+    def test_melody_only_score_bypasses_checkpoint_and_passes_flag(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        import numpy as np
+        import acemusic.audio_output
+        import acemusic.cover.library
+        import acemusic.session
+        from acemusic.engine import Executor
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder) / "versions"
+            song_dir = root / "song1"
+            song_dir.mkdir(parents=True)
+            np.zeros((48_000, 2), np.float32).tofile(song_dir / "audio.f32")
+
+            executor = Executor.__new__(Executor)
+            executor.root = root
+
+            calls = []
+
+            def fake_run(self, folder_arg, *args):
+                calls.append((folder_arg, args))
+                return {"abc": SCORE.strip() + "\n</abc>", "transcribe_seconds": 1.2}
+
+            with (
+                patch("acemusic.session.Session.saved_metadata", return_value={"state": {"abc": SCORE + "\n</abc>"}}),
+                patch("acemusic.cover.library.SheetSage2.run", fake_run),
+                patch("acemusic.audio_output.write_audio", lambda audio, path, fmt: path.write_bytes(b"flac")),
+            ):
+                literal = executor.media(
+                    "score",
+                    {"id": "song1", "samples": 48_000, "checkpoint": "ckpt.npz", "folder": str(root)},
+                )
+                self.assertEqual(literal["source"], "song")
+                self.assertFalse(literal["abc"].endswith("</abc>"))
+                self.assertEqual(calls, [])
+
+                melody = executor.media(
+                    "score",
+                    {
+                        "id": "song1",
+                        "samples": 48_000,
+                        "checkpoint": "ckpt.npz",
+                        "folder": str(root / "ss2"),
+                        "melody_only": True,
+                    },
+                )
+                self.assertEqual(melody["source"], "sheetsage2")
+                self.assertFalse(melody["abc"].endswith("</abc>"))
+                self.assertEqual(len(calls), 1)
+                self.assertIn("--melody-only", calls[0][1])
+
 
 if __name__ == "__main__":
     unittest.main()

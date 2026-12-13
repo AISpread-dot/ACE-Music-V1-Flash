@@ -187,7 +187,7 @@ function showScoreActions() {
 // Generate: submitting while busy appends the new song to the queue.
 let queueTimer = 0, queueActiveCount = 0;
 function showGenerate() {
-  $("generate").disabled=!modelReady||Boolean(reference&&!reference.abc);
+  $("generate").disabled=!modelReady||Boolean(reference&&!reference.abc&&!reference.styleOnly);
   if($("generate").dataset.i18n!=="model.offline.button") {
     const busy=["queued","running","pausing"].includes(currentState)||queueActiveCount>0;
     $("generate").textContent=t(busy?"compose.add_queue":"compose.generate");
@@ -840,7 +840,8 @@ $("song-prompt-save").onclick=()=>{
 };
 $("song-reference").onclick=()=>{
   if(!active) return;
-  setReference({id:active.id,title:$("song-title").value.trim()||active.song?.title||"",seconds:0});
+  const seconds=player.limit||score.model?.limit||active.options?.duration||0;
+  setReference({id:active.id,title:$("song-title").value.trim()||active.song?.title||"",seconds});
   $("reference").scrollIntoView({behavior:"smooth",block:"center"});
 };
 $("reuse-inputs").onclick=()=>{
@@ -1135,8 +1136,9 @@ $("form").addEventListener("submit",(e)=>{
   // A cover plans the song from the form, then follows the reference song's score; it is as
   // long as that song unless the form asks for another length.
   if(!reference) { startSong(); return; }
-  const extra={score:reference.abc,abc:true,music:true};
-  if(!$("form").elements.duration.value) extra.duration=Math.round(reference.seconds*100)/100;
+  const extra={};
+  if(reference.seconds>0&&!$("form").elements.duration.value) extra.duration=Math.round(reference.seconds*100)/100;
+  if(!reference.styleOnly) Object.assign(extra,{score:reference.abc,abc:true,music:true});
   startSong(extra);
 });
 // Start a new song from the form; `extra` replaces form values (a cover passes its score).
@@ -1589,6 +1591,7 @@ function renderText() {
   drawTimeline();
   showLyrics();
   showCollections();
+  showStrength();
   showServiceLog();
   if(mode==="live") { loadHistory(); refreshQueue(); }
 }
@@ -1704,8 +1707,8 @@ $("cover-check").onclick=async()=>{
 };
 // The score of a library song, transcribed by SheetSage2 if it has none. Resolves to null when
 // SheetSage2 still has to be installed: the action runs again after the install.
-async function songScore(id, retry) {
-  const response=await fetch(`/api/sessions/${id}/score`,{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});
+async function songScore(id, retry, melody=false) {
+  const response=await fetch(`/api/sessions/${id}/score`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(melody?{melody_only:true}:{})});
   const body=await response.json().catch(()=>({}));
   if(response.status===409&&body.install) { error(""); askInstall(retry); return null; }
   if(!response.ok) throw new Error(body.error||t("error.request",{status:response.status}));
@@ -1740,6 +1743,11 @@ function showReference() {
   slot.dataset.filled=String(Boolean(reference));
   $("reference-picker").hidden=true;
   $("reference-clear").hidden=!reference;
+  $("cover-strength").hidden=!reference;
+  if(!reference) {
+    $("strength-help").hidden=true;
+    $("strength-info").setAttribute("aria-expanded","false");
+  }
   $("output-choice").hidden=Boolean(reference);
   if(reference) $("reference-name").textContent=reference.title;
   else applyStatic(slot);
@@ -1780,23 +1788,46 @@ document.addEventListener("click",(e)=>{
   const picker=$("reference-picker");
   if(picker&&!picker.hidden&&!e.target.closest("#reference")) picker.hidden=true;
 });
+const STRENGTHS=["literal","melody","style"];
+const coverStrength=()=>STRENGTHS[Math.min(2,Math.max(0,Number($("strength-range").value)||0))];
+function showStrength() {
+  const value=Math.min(2,Math.max(0,Number($("strength-range").value)||0));
+  $("strength-name").textContent=t(`cover.strength.${STRENGTHS[value]}.short`);
+  document.querySelectorAll(".strength-stops button").forEach((button)=>button.setAttribute("aria-pressed",String(Number(button.dataset.strength)===value)));
+}
+async function bringReferenceInputs(song, includeCaption=false) {
+  const lyrics=$("form").elements.lyrics;
+  const caption=$("form").elements.caption;
+  const needLyrics=!lyrics.disabled&&!lyrics.value.trim();
+  const needCaption=includeCaption&&!caption.value.trim();
+  const needSeconds=includeCaption&&!(song.seconds>0);
+  if(!needLyrics&&!needCaption&&!needSeconds) return;
+  const details=await api(`/api/sessions/${song.id}`).then((response)=>response.json()).catch(()=>null);
+  if(reference?.id!==song.id||!details?.options) return;
+  if(needLyrics&&details.options.lyrics) lyrics.value=details.options.lyrics;
+  if(needCaption&&details.options.caption) caption.value=details.options.caption;
+  if(needSeconds&&Number(details.options.duration)>0) reference.seconds=Number(details.options.duration);
+}
 async function setReference(song) {
   reference={...song,abc:""};
   showReference();
+  const strength=coverStrength();
+  if(strength==="style") {
+    reference.styleOnly=true;
+    await bringReferenceInputs(song,true);
+    if(reference?.id!==song.id) return;
+    $("reference-note").textContent=t("reference.style",{seconds:Math.round(reference.seconds||0)});
+    showGenerate();
+    return;
+  }
   $("reference-note").textContent=t("cover.transcribing");
   try {
-    const result=await songScore(song.id,()=>setReference(song));
+    const result=await songScore(song.id,()=>setReference(song),strength==="melody");
     if(reference?.id!==song.id) return;
     if(!result) { reference=null; showReference(); return; }
-    reference.abc=result.abc;
+    reference.abc=cleanABC(result.abc);
     reference.seconds=result.seconds;
-    // The same melody usually carries the same words: bring the song's lyrics along when the
-    // form has none yet.
-    const lyrics=$("form").elements.lyrics;
-    if(!lyrics.value.trim()) {
-      const details=await api(`/api/sessions/${song.id}`).then((response)=>response.json()).catch(()=>null);
-      if(details?.options?.lyrics) lyrics.value=details.options.lyrics;
-    }
+    await bringReferenceInputs(song,false);
     $("reference-note").textContent=t("reference.ready",{seconds:Math.round(result.seconds)});
   } catch(e) {
     // Clear the slot first: clearing it also clears its note, which has to show the error.
@@ -1806,6 +1837,18 @@ async function setReference(song) {
   }
   showGenerate();
 }
+const strengthChanged=()=>{ if(reference) setReference({id:reference.id,title:reference.title,seconds:reference.seconds||0}); };
+$("strength-range").oninput=showStrength;
+$("strength-range").onchange=strengthChanged;
+for(const button of document.querySelectorAll(".strength-stops button")) {
+  button.onclick=()=>{ $("strength-range").value=button.dataset.strength; showStrength(); strengthChanged(); };
+}
+$("strength-info").onclick=()=>{
+  const next=$("strength-help").hidden;
+  $("strength-help").hidden=!next;
+  $("strength-info").setAttribute("aria-expanded",String(next));
+};
+showStrength();
 $("reference-clear").onclick=()=>{ reference=null; showReference(); };
 $("reference").addEventListener("dragover",(e)=>{
   const types=e.dataTransfer.types;
