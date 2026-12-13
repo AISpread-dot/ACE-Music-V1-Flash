@@ -117,6 +117,24 @@
           <p id="reference-note" class="hint" role="status"></p>
           <label id="reference-voice-row" class="reference-voice" hidden><span data-i18n="reference.voice">人声音区</span><select id="reference-voice"><option value="0" data-i18n="reference.voiceKeep">保持原唱音区</option><option value="o1" data-i18n="reference.voiceUp">升八度（男声 → 女声）</option><option value="s5" data-i18n="reference.voiceUpFourth">升四度（男声 → 女声）</option><option value="o-1" data-i18n="reference.voiceDown">降八度（女声 → 男声）</option><option value="s-5" data-i18n="reference.voiceDownFourth">降四度（女声 → 男声）</option></select></label>
           <div id="reference-picker" hidden></div>
+          <div class="cover-strength" id="cover-strength" hidden>
+            <div class="strength-head">
+              <span class="strength-label" data-i18n="cover.strength" data-i18n-attr="title:cover.strength.title">改编强度</span>
+              <button type="button" id="strength-info" class="quiet glyph strength-info" aria-expanded="false" aria-controls="strength-help" data-i18n-attr="title:cover.strength.info;aria-label:cover.strength.info"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M8 7.2v4.1M8 4.8v.4"/></svg></button>
+              <strong id="strength-name"></strong>
+            </div>
+            <div id="strength-help" class="strength-help" hidden>
+              <p><strong data-i18n="cover.strength.literal.short">忠实</strong>: <span data-i18n="cover.strength.literal.help">跟随原曲旋律、和弦与结构，仅按描述和歌词重编配器与演唱。</span></p>
+              <p><strong data-i18n="cover.strength.melody.short">旋律</strong>: <span data-i18n="cover.strength.melody.help">只提取主旋律，释放和弦与伴奏自由重编（需安装 SheetSage2）。</span></p>
+              <p><strong data-i18n="cover.strength.style.short">风格</strong>: <span data-i18n="cover.strength.style.help">不使用乐谱，按相同长度与歌词/风格提示全新创作。</span></p>
+            </div>
+            <input id="strength-range" type="range" min="0" max="2" step="1" value="0" data-i18n-attr="aria-label:cover.strength.title">
+            <div class="strength-stops" role="group" data-i18n-attr="aria-label:cover.strength">
+              <button type="button" data-strength="0" aria-pressed="true" data-i18n="cover.strength.literal.short">忠实</button>
+              <button type="button" data-strength="1" aria-pressed="false" data-i18n="cover.strength.melody.short">旋律</button>
+              <button type="button" data-strength="2" aria-pressed="false" data-i18n="cover.strength.style.short">风格</button>
+            </div>
+          </div>
         </div>
         <div class="switches" id="input-files">
           <button id="import-inputs" type="button" class="quiet" data-i18n="inputs.import">导入生成参数 JSON</button>
