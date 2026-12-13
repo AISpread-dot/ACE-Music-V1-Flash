@@ -770,6 +770,8 @@ $("reuse-inputs").onclick=()=>{
   }
   if(active.options.sampling) fillSampling(active.options.sampling);
   $("form").elements.output.value=!active.options.abc?"audio":active.options.music?"both":"score";
+  $("instrumental").checked=!String(active.options.lyrics||"").replace(/\[[^\]]*\]/g," ").trim();
+  showInstrumental();
   showOutput();
   flash($("reuse-inputs"),"history.reused");
 };
@@ -1058,7 +1060,14 @@ async function startSong(extra={}) {
   try {
     error("");
     const values=Object.fromEntries(new FormData(form));
-    if(!values.language) delete values.language;
+    const instrumental=$("instrumental").checked;
+    delete values.instrumental;
+    if(instrumental) {
+      values.lyrics="";
+      delete values.language;
+    } else if(!values.language) {
+      delete values.language;
+    }
     values.abc=values.output!=="audio";
     values.music=values.output!=="score";
     delete values.output;
@@ -1322,6 +1331,14 @@ async function connectToModel() {
 // Streaming is about audio; a score alone has nothing to stream.
 function showOutput() { $("form").elements.streaming.disabled=$("form").elements.output.value==="score"; }
 $("form").querySelectorAll("input[name=output]").forEach((input)=>{ input.onchange=showOutput; });
+function showInstrumental() {
+  const on=$("instrumental").checked;
+  const form=$("form");
+  form.elements.lyrics.disabled=on;
+  form.elements.language.disabled=on;
+}
+$("instrumental").onchange=showInstrumental;
+showInstrumental();
 
 // The song column can take the whole window and go back.
 function showSongFull(full) {
