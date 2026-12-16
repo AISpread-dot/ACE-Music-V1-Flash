@@ -43,7 +43,7 @@ jobs:
           curl -LsSf "https://astral.sh/uv/$version/install.sh" | env UV_UNMANAGED_INSTALL="$RUNNER_TEMP/uv" sh
           "$RUNNER_TEMP/uv/uv" lock --check
       - name: Install Python test dependencies
-        run: python -m pip install --quiet numpy scipy soundfile tinytag pyyaml loguru "py3langid>=0.3,<0.4"
+        run: python -m pip install --quiet numpy scipy soundfile tinytag pyyaml loguru safetensors "py3langid>=0.3,<0.4"
       - name: Build and check Rust CLI
         run: |
           cargo build --locked -p acemusic
