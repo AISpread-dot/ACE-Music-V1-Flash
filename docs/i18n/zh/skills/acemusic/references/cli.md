@@ -375,6 +375,7 @@ Options:
       --lyrics-file <lyrics-file>    UTF-8 lyrics file; '-' reads stdin
       --example <example>            Built-in example number or saved prompt ID
       --duration <duration>          Seconds, capped at 600 (model decides when omitted)
+      --language <language>          Vocal language ISO code (e.g. hi, en, ja); omit for auto
       --seed <seed>                  Sampling seed; replay also depends on backend and concurrency
       --score <score>                ABC file to follow
       --plan-caption <plan-caption>  Replace the plan's description

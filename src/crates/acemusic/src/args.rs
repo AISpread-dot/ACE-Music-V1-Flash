@@ -178,6 +178,10 @@ fn song_inputs(command: Command, abc: bool) -> Command {
                 .allow_negative_numbers(true)
                 .value_parser(value_parser!(f64)),
         )
+        .arg(text(
+            "language",
+            "Vocal language ISO code (e.g. hi, en, ja); omit for auto",
+        ))
         .arg(
             text("seed", "Sampling seed; replay also depends on backend and concurrency")
                 .allow_negative_numbers(true)
@@ -190,10 +194,6 @@ fn song_inputs(command: Command, abc: bool) -> Command {
     };
     command
         .arg(text("score", "ABC file to follow"))
-        .arg(text(
-            "language",
-            "Vocal language ISO code (e.g. hi, en, ja); omit for auto",
-        ))
         .arg(text("plan-caption", "Replace the plan's description"))
         .arg(text("plan-caption-file", "UTF-8 file for --plan-caption").value_name("file"))
         .arg(text("plan", "Plan file from `acemusic plan`; fixes its fields").value_name("file"))
