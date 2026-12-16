@@ -2095,8 +2095,9 @@ function showGenerationControls(info) {
     field.disabled=name==="concurrency"?whole:native||step10;
     field.closest("label").hidden=field.disabled;
   }
-  form.elements.language.closest("label").hidden=whole;
-  showInstrumental();
+  const langField=form.elements.language;
+  if(langField) langField.closest("label").hidden=whole;
+  if(typeof showInstrumental==="function") showInstrumental();
   for (const input of [form.elements.duration,form.elements.max_duration]) {
     input.min=native?"1":whole?"10":".08";
     input.max=step10?"240":native?"360":"600";
@@ -2220,8 +2221,9 @@ function showOutput() {
 }
 $("form").querySelectorAll("input[name=output]").forEach((input)=>{ input.onchange=showOutput; });
 function showInstrumental() {
-  const on=$("instrumental").checked;
   const form=$("form");
+  if(!$("instrumental")||!form.elements.lyrics||!form.elements.language) return;
+  const on=$("instrumental").checked;
   form.elements.lyrics.disabled=on;
   form.elements.language.disabled=on||wholeSongModel();
 }
@@ -2466,7 +2468,7 @@ function showReference() {
   $("cover-strength").hidden=!reference||Boolean(reference.direct);
   if(!reference||reference.direct) {
     $("strength-help").hidden=true;
-    $("strength-info").setAttribute("aria-expanded","false");
+    $("strength-info").setAttribute?.("aria-expanded","false");
   }
   if(reference) $("reference-name").textContent=reference.title;
   else applyStatic(slot);
@@ -2508,7 +2510,7 @@ $("reference").addEventListener("click",(e)=>{
   if(reference||e.target.closest("button, select, input, label")) return;
   pickReference();
 });
-document.addEventListener("click",(e)=>{
+document.addEventListener?.("click",(e)=>{
   const picker=$("reference-picker");
   if(picker&&!picker.hidden&&!e.target.closest("#reference")) picker.hidden=true;
 });
@@ -2522,8 +2524,8 @@ function showStrength() {
 async function bringReferenceInputs(song, includeCaption=false) {
   const lyrics=$("form").elements.lyrics;
   const caption=$("form").elements.caption;
-  const needLyrics=!lyrics.disabled&&!lyrics.value.trim();
-  const needCaption=includeCaption&&!caption.value.trim();
+  const needLyrics=Boolean(lyrics)&&!lyrics.disabled&&!lyrics.value.trim();
+  const needCaption=Boolean(caption)&&includeCaption&&!caption.value.trim();
   const needSeconds=includeCaption&&!(song.seconds>0);
   if(!needLyrics&&!needCaption&&!needSeconds) return;
   const details=await api(`/api/sessions/${song.id}`).then((response)=>response.json()).catch(()=>null);
@@ -2555,7 +2557,7 @@ async function setReference(song) {
     const result=await songScore(song.id,()=>setReference(song),strength==="melody");
     if(reference!==selected) return;
     if(!result) { reference=null; showReference(); return; }
-    selected.abc=cleanABC(result.abc);
+    selected.abc=String(result.abc||"").replace(/\s*<\/abc>\s*$/,"").trim();
     selected.seconds=result.seconds;
     await bringReferenceInputs(song,false);
     if(reference!==selected) return;
