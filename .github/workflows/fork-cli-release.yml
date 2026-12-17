@@ -19,6 +19,40 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  review:
+    name: Code review & merge hygiene
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check for conflict markers and UTF-8 BOMs
+        run: |
+          if git grep -n -E '^(<{7} |={7}$|>{7} )' -- src/ acemusic/ skills/ docs/ .github/; then
+            echo "::error::Leftover git conflict markers detected"
+            exit 1
+          fi
+          python - <<'PY'
+          import subprocess, sys
+          bad = []
+          for path in subprocess.check_output(['git', 'ls-files', 'src/', 'acemusic/', 'skills/', 'docs/', '.github/'], text=True).splitlines():
+              with open(path, 'rb') as f:
+                  if f.read(3) == b'\xef\xbb\xbf':
+                      bad.append(path)
+          if bad:
+              print('UTF-8 BOM found in:', bad)
+              sys.exit(1)
+          PY
+      - name: Validate HTML structure, locales, and Python syntax
+        run: |
+          node --test src/tests/web/html.test.cjs
+          node --test src/tests/web/locales.test.cjs
+          python -m compileall -q acemusic src/tests
+
   checks:
     name: Linux checks & parity
     runs-on: ubuntu-22.04
@@ -52,7 +86,6 @@ jobs:
           python src/tools/write_cli_reference.py --check
       - name: Run Python, Web i18n, and CLI parity tests
         run: |
-          ! git grep -n -E '^(<<<<<<<|>>>>>>>)|^=======$' -- src/ acemusic/ skills/ docs/
           PYTHONPATH=. python -m unittest src/tests/test_lm_prompt.py src/tests/test_cover.py src/tests/test_encoding.py src/tests/test_engine_boundary.py src/tests/test_runtime_install.py src/tests/test_native_archive.py src/tests/test_solver.py src/tests/test_session.py src/tests/test_whole_song.py src/tests/test_lora.py src/tests/test_generation_progress.py src/tests/test_reference_audio.py src/tests/test_audiocpp.py
           PYTHONPATH=. python -c "import sys; sys.path.insert(0, 'src/tests'); import test_conditions as t; t.test_instrumental_lyrics_are_zxx(); t.test_the_plans_first_code_is_kept(); t.test_missing_or_unknown_is_identified_from_the_lyrics(); t.test_format_condition_never_writes_na()"
           node --test src/tests/web/*.test.cjs
@@ -95,7 +128,7 @@ jobs:
 
   release:
     name: Publish fork release
-    needs: [checks, windows-cli]
+    needs: [review, checks, windows-cli]
     if: github.event_name == 'workflow_dispatch' && inputs.tag != ''
     runs-on: ubuntu-latest
     permissions:
