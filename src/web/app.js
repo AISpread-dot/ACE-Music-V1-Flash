@@ -1789,7 +1789,7 @@ function formRequest(form) {
     }
     delete values.plan_caption;
   }
-  const instrumental=$("instrumental").checked;
+  const instrumental=!$("instrumental").disabled&&$("instrumental").checked;
   delete values.instrumental;
   if(instrumental) {
     values.lyrics="";
@@ -2376,7 +2376,11 @@ function showGenerationControls(info) {
   form.elements.streaming.dataset.model=whole?info.model:"";
   $("streaming-choice").hidden=!supportsStreaming(info);
   $("flash-output").hidden=!supportsStreaming(info) && !native;
+  const coverSection=$("reference")?.closest?.(".form-section");
+  if(coverSection) coverSection.hidden=step10||info.model==="audiocpp";
   $("reference").hidden=step10||info.model==="audiocpp";
+  const songLegend=$("song-section-legend");
+  if(songLegend) songLegend.hidden=info.model==="audiocpp"&&(info.audio_kind||"music")!=="music";
   for (const id of ["output-choice","flash-sampling","profile-open"]) $(id).hidden=whole;
   $("flash-sampling").disabled=whole;
   $("plan-fields").disabled=whole;
@@ -2621,9 +2625,14 @@ $("form").querySelectorAll("input[name=output]").forEach((input)=>{ input.onchan
 function showInstrumental() {
   const form=$("form");
   if(!$("instrumental")||!form.elements.lyrics||!form.elements.language) return;
-  const on=$("instrumental").checked;
-  form.elements.lyrics.disabled=on;
-  form.elements.language.disabled=on||wholeSongModel();
+  const instRow=$("instrumental").closest?.("label");
+  const supportsInst=typeof lastInfo==="undefined"||lastInfo?.model!=="audiocpp"||
+    (lastInfo?.supports_lyrics&&(lastInfo?.audio_kind||"music")==="music");
+  if(instRow) instRow.hidden=!supportsInst;
+  $("instrumental").disabled=!supportsInst;
+  const on=supportsInst&&$("instrumental").checked;
+  if(typeof lastInfo==="undefined"||lastInfo?.model!=="audiocpp"||lastInfo?.supports_lyrics) form.elements.lyrics.disabled=on;
+  form.elements.language.disabled=on||(typeof wholeSongModel==="function"&&wholeSongModel());
 }
 $("instrumental").onchange=showInstrumental;
 showInstrumental();

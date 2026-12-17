@@ -52,7 +52,7 @@ jobs:
           python src/tools/write_cli_reference.py --check
       - name: Run Python, Web i18n, and CLI parity tests
         run: |
-          PYTHONPATH=. python -m unittest src/tests/test_lm_prompt.py src/tests/test_cover.py src/tests/test_encoding.py src/tests/test_engine_boundary.py src/tests/test_runtime_install.py src/tests/test_native_archive.py src/tests/test_solver.py src/tests/test_session.py src/tests/test_whole_song.py src/tests/test_lora.py src/tests/test_generation_progress.py src/tests/test_reference_audio.py
+          PYTHONPATH=. python -m unittest src/tests/test_lm_prompt.py src/tests/test_cover.py src/tests/test_encoding.py src/tests/test_engine_boundary.py src/tests/test_runtime_install.py src/tests/test_native_archive.py src/tests/test_solver.py src/tests/test_session.py src/tests/test_whole_song.py src/tests/test_lora.py src/tests/test_generation_progress.py src/tests/test_reference_audio.py src/tests/test_audiocpp.py
           PYTHONPATH=. python -c "import sys; sys.path.insert(0, 'src/tests'); import test_conditions as t; t.test_instrumental_lyrics_are_zxx(); t.test_the_plans_first_code_is_kept(); t.test_missing_or_unknown_is_identified_from_the_lyrics(); t.test_format_condition_never_writes_na()"
           node --test src/tests/web/*.test.cjs
           TZ=Asia/Shanghai python src/tests/cli/compatibility.py
