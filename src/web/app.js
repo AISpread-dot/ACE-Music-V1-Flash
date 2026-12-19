@@ -1185,7 +1185,7 @@ async function loadHistory(append=false) {
       addAction(t("song.new_version"),()=>newVersionFromRow(item.id),{disabled:!ready,cls:"new-version"});
       addAction(t("song.continue"),()=>{
         setReference(item);
-        $("reference").scrollIntoView({behavior:"smooth",block:"nearest"});
+        $("reference").scrollIntoView({behavior:motion.checked?"instant":"smooth",block:"nearest"});
       });
       addAction(t("song.move_workspace"),()=>openMoveDialog(item));
       menu.append(summary,items);
@@ -1245,7 +1245,15 @@ async function newVersionFromRow(id) {
   try {
     error("");
     const details=await (await api(`/api/sessions/${id}`)).json();
-    const options={...(details.options||{})};
+    const sourceModel=details.options?.model||"flash";
+    const activeModel=lastInfo?.model||"flash";
+    const options={...versionInputs(details)};
+    if(details.options?.upload || !String(options.caption||"").trim() || sourceModel!==activeModel) {
+      applyGenerationInputs(options);
+      $("form").elements.caption.scrollIntoView({behavior:motion.checked?"instant":"smooth",block:"center"});
+      $("form").elements.caption.focus({preventScroll:true});
+      return;
+    }
     delete options.upload;
     options.seed=-1;
     if(!options.workspace) options.workspace=details.song?.workspace||workspace;
@@ -1288,7 +1296,7 @@ $("song-reference").onclick=()=>{
   if(!active) return;
   const seconds=player.limit||score.model?.limit||active.options?.duration||0;
   setReference({id:active.id,title:$("song-title").value.trim()||active.song?.title||"",seconds});
-  $("reference").scrollIntoView({behavior:"smooth",block:"center"});
+  $("reference").scrollIntoView({behavior:motion.checked?"instant":"smooth",block:"center"});
 };
 // A portable input file is deliberately separate from session checkpoints and
 // local references. Import fills Create; it never starts a model or submits a job.
@@ -2003,7 +2011,7 @@ $("plan-clear").onclick=()=>{
   }
   fields.plan_caption_prompt.checked=false;
 };
-  $("plan-preview").onclick=()=>{
+$("plan-preview").onclick=()=>{
   if(!reference&&!wholeSongModel()) startSong({abc:false,music:false,batch:1,streaming:false},{preview:true});
 };
 
@@ -2019,7 +2027,7 @@ async function startSong(extra={}, {preview=false, noteEl=null}={}) {
     const bad=form.querySelector(":invalid");
     if(bad) {
       if(noteEl) noteEl.textContent=bad.validationMessage;
-      bad.scrollIntoView({behavior:"smooth",block:"center"});
+      bad.scrollIntoView({behavior:motion.checked?"instant":"smooth",block:"center"});
       bad.focus({preventScroll:true});
       form.reportValidity();
     }
@@ -3332,18 +3340,18 @@ function showStrength() {
   $("strength-name").textContent=t(`cover.strength.${STRENGTHS[value]}.short`);
   document.querySelectorAll(".strength-stops button").forEach((button)=>button.setAttribute("aria-pressed",String(Number(button.dataset.strength)===value)));
 }
-async function bringReferenceInputs(song, includeCaption=false) {
+async function bringReferenceInputs(selected, includeCaption=false) {
   const lyrics=$("form").elements.lyrics;
   const caption=$("form").elements.caption;
   const needLyrics=Boolean(lyrics)&&!lyrics.disabled&&!lyrics.value.trim();
   const needCaption=Boolean(caption)&&includeCaption&&!caption.value.trim();
-  const needSeconds=includeCaption&&!(song.seconds>0);
+  const needSeconds=includeCaption&&!(selected.seconds>0);
   if(!needLyrics&&!needCaption&&!needSeconds) return;
-  const details=await api(`/api/sessions/${song.id}`).then((response)=>response.json()).catch(()=>null);
-  if(reference?.id!==song.id||!details?.options) return;
-  if(needLyrics&&details.options.lyrics) lyrics.value=details.options.lyrics;
-  if(needCaption&&details.options.caption) caption.value=details.options.caption;
-  if(needSeconds&&Number(details.options.duration)>0) reference.seconds=Number(details.options.duration);
+  const details=await api(`/api/sessions/${selected.id}`).then((response)=>response.json()).catch(()=>null);
+  if(reference!==selected||!details?.options) return;
+  if(needLyrics&&!lyrics.disabled&&!lyrics.value.trim()&&details.options.lyrics) lyrics.value=details.options.lyrics;
+  if(needCaption&&!caption.value.trim()&&details.options.caption) caption.value=details.options.caption;
+  if(needSeconds&&!(selected.seconds>0)&&Number(details.options.duration)>0) selected.seconds=Number(details.options.duration);
 }
 async function setReference(song) {
   if(["audiocpp","ace-step-1.0"].includes(lastInfo?.model)) return;
@@ -3352,7 +3360,7 @@ async function setReference(song) {
   showReference();
   try {
     if(selected.direct) {
-      await bringReferenceInputs(song,false);
+      await bringReferenceInputs(selected,false);
       if(reference!==selected) return;
       showReference();
       return;
@@ -3360,7 +3368,7 @@ async function setReference(song) {
     const strength=coverStrength();
     if(strength==="style") {
       selected.styleOnly=true;
-      await bringReferenceInputs(song,true);
+      await bringReferenceInputs(selected,true);
       if(reference!==selected) return;
       showReference();
       return;
@@ -3370,7 +3378,7 @@ async function setReference(song) {
     if(!result) { reference=null; showReference(); return; }
     selected.abc=String(result.abc||"").replace(/\s*<\/abc>\s*$/,"").trim();
     selected.seconds=result.seconds;
-    await bringReferenceInputs(song,false);
+    await bringReferenceInputs(selected,false);
     if(reference!==selected) return;
     showReference();
   } catch(e) {
