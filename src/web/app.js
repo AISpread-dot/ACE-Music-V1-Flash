@@ -1180,13 +1180,17 @@ async function loadHistory(append=false) {
         btn.disabled=disabled;
         btn.onclick=()=>{ menu.open=false; handler(); };
         items.append(btn);
+        return btn;
       };
       const ready=typeof modelReady!=="undefined"&&modelReady;
+      const canCover=typeof lastInfo==="undefined"||!["audiocpp","ace-step-1.0"].includes(lastInfo?.model);
+      const coverable=item.status==="complete"&&item.seconds>0;
       addAction(t("song.new_version"),()=>newVersionFromRow(item.id),{disabled:!ready,cls:"new-version"});
-      addAction(t("song.continue"),()=>{
+      const continueBtn=addAction(t("song.continue"),()=>{
         setReference(item);
         $("reference").scrollIntoView({behavior:motion.checked?"instant":"smooth",block:"nearest"});
-      });
+      },{disabled:!canCover||!coverable,cls:"song-continue"});
+      continueBtn.dataset.coverable=String(coverable);
       addAction(t("song.move_workspace"),()=>openMoveDialog(item));
       menu.append(summary,items);
       // Keep rating as the last child of normal rows for sessions.test.cjs DOM parity.
@@ -2799,6 +2803,10 @@ function showModelReadiness(info) {
   $("retake").disabled=wholeSongModel()||!modelReady||!player.frontier;
   $("score-retake").disabled=wholeSongModel()||!modelReady||score.edited||!score.model?.bars||!modelScore();
   document.querySelectorAll("#history-list .new-version").forEach((b)=>b.disabled=!modelReady);
+  const canCover=!["audiocpp","ace-step-1.0"].includes(info.model);
+  document.querySelectorAll("#history-list .song-continue").forEach((b)=>{
+    b.disabled=!canCover||b.dataset.coverable!=="true";
+  });
   showScoreActions();
   // Settings cannot be open before the readout is set up, which is after the first info.
   if($("settings-dialog").open) renderRuntime();
@@ -3239,17 +3247,27 @@ function showReference() {
   if(!reference?.id||reference.direct) {
     $("strength-help").hidden=true;
     $("strength-info").setAttribute?.("aria-expanded","false");
+  } else if(Number.isInteger(reference.strength)&&reference.strength>=0&&reference.strength<=2) {
+    const range=$("strength-range");
+    if(range&&String(range.value)!==String(reference.strength)) {
+      range.value=String(reference.strength);
+      if(typeof showStrength==="function") showStrength();
+    }
   }
   if(reference) $("reference-name").textContent=reference.title;
   else applyStatic(slot);
   // A score can be pasted for the models that cover a score; 1.5 covers the audio itself.
   $("reference-paste").hidden=!scoreCovers(lastInfo?.model);
   // A score-based reference stays with the page: a reload keeps it without transcribing or
-  // pasting it again.
+  // pasting it again. Style-only references have no score to keep.
   if(reference?.abc&&!reference.direct) {
-    store("reference",JSON.stringify({model:lastInfo?.model||"flash",id:reference.id??null,
-      title:reference.title,abc:reference.abc,seconds:reference.seconds}));
-  } else if(!reference) {
+    const saved={model:lastInfo?.model||"flash",id:reference.id??null,
+      title:reference.title,abc:reference.abc,seconds:reference.seconds};
+    if(reference.id&&Number.isInteger(reference.strength)&&reference.strength>=0&&reference.strength<=2) {
+      saved.strength=reference.strength;
+    }
+    store("reference",JSON.stringify(saved));
+  } else if(!reference||reference.styleOnly) {
     try { localStorage.removeItem("reference"); } catch { /* storage can be unavailable */ }
   }
   const note=$("reference-note");
@@ -3270,7 +3288,11 @@ function savedReference(model) {
   try {
     const saved=JSON.parse(stored("reference")||"null");
     if(saved?.model===(model||"flash")&&saved.abc&&Number.isFinite(saved.seconds)) {
-      return {id:saved.id,title:saved.title,abc:saved.abc,seconds:saved.seconds,direct:false};
+      const item={id:saved.id,title:saved.title,abc:saved.abc,seconds:saved.seconds,direct:false};
+      if(saved.id&&Number.isInteger(saved.strength)&&saved.strength>=0&&saved.strength<=2) {
+        item.strength=saved.strength;
+      }
+      return item;
     }
   } catch { /* an unreadable entry is dropped */ }
   return null;
@@ -3312,7 +3334,7 @@ async function pickReference() {
   const picker=$("reference-picker");
   if(!picker.hidden) { picker.hidden=true; return; }
   let rows;
-  try { rows=await librarySessions(); }
+  try { rows=(await librarySessions()).filter((row)=>!row.orphaned&&row.status==="complete"&&row.seconds>0); }
   catch(e) { error(e.message); return; }
   if(!rows.length) return;
   picker.textContent="";
@@ -3334,7 +3356,6 @@ if(typeof document!=="undefined") document.addEventListener?.("click",(e)=>{
   if(picker&&!picker.hidden&&!e.target.closest("#reference")) picker.hidden=true;
 });
 const STRENGTHS=["literal","melody","style"];
-const coverStrength=()=>STRENGTHS[Math.min(2,Math.max(0,Number($("strength-range").value)||0))];
 function showStrength() {
   const value=Math.min(2,Math.max(0,Number($("strength-range").value)||0));
   $("strength-name").textContent=t(`cover.strength.${STRENGTHS[value]}.short`);
@@ -3353,9 +3374,20 @@ async function bringReferenceInputs(selected, includeCaption=false) {
   if(needCaption&&!caption.value.trim()&&details.options.caption) caption.value=details.options.caption;
   if(needSeconds&&!(selected.seconds>0)&&Number(details.options.duration)>0) selected.seconds=Number(details.options.duration);
 }
-async function setReference(song) {
+async function setReference(song, requestedStrength=null) {
   if(["audiocpp","ace-step-1.0"].includes(lastInfo?.model)) return;
-  const selected={...song,abc:"",direct:lastInfo?.model==="ace-step-1.5"};
+  const previous=reference?.id===song.id&&(reference.abc||reference.styleOnly||reference.direct)?reference:null;
+  const previousStrength=Number.isInteger(previous?.strength)?previous.strength:0;
+  const strengthIndex=requestedStrength??Math.min(2,Math.max(0,Number($("strength-range").value)||0));
+  const selected={...song,abc:"",direct:lastInfo?.model==="ace-step-1.5",strength:strengthIndex};
+  const restorePrevious=()=>{
+    reference=previous;
+    if(previous) {
+      $("strength-range").value=String(previousStrength);
+      showStrength();
+    }
+    showReference();
+  };
   reference=selected;
   showReference();
   try {
@@ -3365,7 +3397,7 @@ async function setReference(song) {
       showReference();
       return;
     }
-    const strength=coverStrength();
+    const strength=STRENGTHS[strengthIndex];
     if(strength==="style") {
       selected.styleOnly=true;
       await bringReferenceInputs(selected,true);
@@ -3373,18 +3405,21 @@ async function setReference(song) {
       showReference();
       return;
     }
-    const result=await songScore(song.id,()=>setReference(song),strength==="melody");
+    const result=await songScore(song.id,()=>{
+      $("strength-range").value=String(strengthIndex);
+      showStrength();
+      setReference(song,strengthIndex);
+    },strength==="melody");
     if(reference!==selected) return;
-    if(!result) { reference=null; showReference(); return; }
-    selected.abc=String(result.abc||"").replace(/\s*<\/abc>\s*$/,"").trim();
+    if(!result) { restorePrevious(); return; }
+    selected.abc=typeof cleanABC==="function"?cleanABC(result.abc):String(result.abc||"").replace(/\s*<\/abc>\s*$/,"").trim();
     selected.seconds=result.seconds;
     await bringReferenceInputs(selected,false);
     if(reference!==selected) return;
     showReference();
   } catch(e) {
     if(reference!==selected) return;
-    reference=null;
-    showReference();
+    restorePrevious();
     $("reference-note").textContent=serverText(e.message);
   }
 }
@@ -3425,7 +3460,7 @@ async function uploadReference(file) {
 }
 $("reference").addEventListener("dragover",(e)=>{
   const {types}=e.dataTransfer;
-  if(!types.includes(SONG_TYPE)&&!types.includes("Files")&&!types.includes("text/plain")) return;
+  if(!types.includes(SONG_TYPE)&&!types.includes("Files")) return;
   e.preventDefault();
   $("reference").dataset.over="true";
 });
@@ -3442,27 +3477,18 @@ $("reference").addEventListener("drop",async(e)=>{
     return;
   }
   const file=e.dataTransfer.files[0];
-  if(file) {
-    if(file.type.startsWith("audio/")||/\.(mp3|wav|flac|m4a|ogg|aac)$/i.test(file.name)) {
-      e.preventDefault();
-      uploadReference(file);
-      return;
-    }
-    if(!/\.abc$/i.test(file.name)||!scoreCovers(lastInfo?.model)) return;
+  if(!file) return;
+  if(file.type.startsWith("audio/")||/\.(mp3|wav|flac|m4a|ogg|aac)$/i.test(file.name)) {
     e.preventDefault();
-    try {
-      if(file.size>2_000_000) throw new Error(t("score.too_large"));
-      useScore(await file.text(),file.name.replace(/\.abc$/i,""));
-    } catch(err) { $("reference-note").textContent=serverText(err.message); }
+    uploadReference(file);
     return;
   }
-  const title=e.dataTransfer.getData("text/plain");
-  if(!title) return;
+  if(!/\.abc$/i.test(file.name)||!scoreCovers(lastInfo?.model)) return;
   e.preventDefault();
   try {
-    const row=(await librarySessions()).find((item)=>item.title===title);
-    if(row) setReference(row);
-  } catch(err) { error(err.message); }
+    if(file.size>2_000_000) throw new Error(t("score.too_large"));
+    useScore(await file.text(),file.name.replace(/\.abc$/i,""));
+  } catch(err) { $("reference-note").textContent=serverText(err.message); }
 });
 
 // Upload a song into the library.

@@ -721,7 +721,7 @@ body.score-expanded { overflow:hidden }
 .strength-label { color:var(--dim) }
 .strength-info { width:22px; height:22px; flex:none }
 .strength-info svg { width:14px; height:14px }
-#strength-name { margin-left:auto; color:var(--text); font-weight:600 }
+#strength-name { margin-inline-start:auto; color:var(--text); font-weight:600 }
 .strength-help { display:grid; gap:4px; padding:8px 10px; border-radius:var(--r-field); background:#000; border:1px solid var(--line); font-size:12px; color:var(--dim); line-height:1.45 }
 .strength-help[hidden] { display:none }
 .strength-help p { margin:0 }
