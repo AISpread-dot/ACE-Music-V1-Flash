@@ -988,7 +988,7 @@ fn session_route(
                 let clean = clean.strip_suffix("</abc>").unwrap_or(clean).trim();
                 json!({
                     "abc": clean,
-                    "source": "song",
+                    "source": if melody { "sheetsage2" } else { "song" },
                     "seconds": job.samples as f64 / 48000.0,
                 })
             } else {
@@ -1016,15 +1016,19 @@ fn session_route(
                 if result["source"].as_str() == Some("sheetsage2") {
                     let mut store = app.store.lock().unwrap();
                     let latest = store.get(id)?;
-                    let kind = if melody { "abc_melody" } else { "abc" };
-                    store.save(
-                        &latest,
-                        vec![
-                            json!({"event": kind, "text": result["abc"]}),
-                            json!({"event": "stage_end", "stage": "abc", "reason": "transcribed",
-                               "seconds": result["transcribe_seconds"]}),
-                        ],
-                    )?;
+                    let mut events = vec![json!({
+                        "event": if melody { "abc_melody" } else { "abc" },
+                        "text": result["abc"],
+                    })];
+                    if !melody {
+                        events.push(json!({
+                            "event": "stage_end",
+                            "stage": "abc",
+                            "reason": "transcribed",
+                            "seconds": result["transcribe_seconds"],
+                        }));
+                    }
+                    store.save(&latest, events)?;
                 }
                 result
             }
