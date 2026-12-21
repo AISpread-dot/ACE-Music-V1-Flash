@@ -2993,8 +2993,8 @@ function showReference() {
   // Only a cover that follows a score can move it to another voice's register.
   $("reference-voice-row").hidden=!reference?.abc||Boolean(reference?.styleOnly);
   if(!reference) $("reference-voice").value="0";
-  $("cover-strength").hidden=!reference||Boolean(reference.direct);
-  if(!reference||reference.direct) {
+  $("cover-strength").hidden=!reference?.id||Boolean(reference.direct);
+  if(!reference?.id||reference.direct) {
     $("strength-help").hidden=true;
     $("strength-info").setAttribute?.("aria-expanded","false");
   }
@@ -3087,7 +3087,7 @@ $("reference").addEventListener("click",(e)=>{
   if(reference||e.target.closest("button, select, input, label")) return;
   pickReference();
 });
-document.addEventListener?.("click",(e)=>{
+if(typeof document!=="undefined") document.addEventListener?.("click",(e)=>{
   const picker=$("reference-picker");
   if(picker&&!picker.hidden&&!e.target.closest("#reference")) picker.hidden=true;
 });
@@ -3096,7 +3096,7 @@ const coverStrength=()=>STRENGTHS[Math.min(2,Math.max(0,Number($("strength-range
 function showStrength() {
   const value=Math.min(2,Math.max(0,Number($("strength-range").value)||0));
   $("strength-name").textContent=t(`cover.strength.${STRENGTHS[value]}.short`);
-  document.querySelectorAll(".strength-stops button").forEach((button)=>button.setAttribute("aria-pressed",String(Number(button.dataset.strength)===value)));
+  if(typeof document!=="undefined") document.querySelectorAll(".strength-stops button").forEach((button)=>button.setAttribute("aria-pressed",String(Number(button.dataset.strength)===value)));
 }
 async function bringReferenceInputs(selected, includeCaption=false) {
   const lyrics=$("form").elements.lyrics;
@@ -3146,10 +3146,10 @@ async function setReference(song) {
     $("reference-note").textContent=serverText(e.message);
   }
 }
-const strengthChanged=()=>{ if(reference) setReference({id:reference.id,title:reference.title,seconds:reference.seconds||0}); };
+const strengthChanged=()=>{ if(reference?.id) setReference({id:reference.id,title:reference.title,seconds:reference.seconds||0}); };
 $("strength-range").oninput=showStrength;
 $("strength-range").onchange=strengthChanged;
-for(const button of document.querySelectorAll(".strength-stops button")) {
+if(typeof document!=="undefined") for(const button of document.querySelectorAll(".strength-stops button")) {
   button.onclick=()=>{ $("strength-range").value=button.dataset.strength; showStrength(); strengthChanged(); };
 }
 $("strength-info").onclick=()=>{
