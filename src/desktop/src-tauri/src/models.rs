@@ -4,6 +4,7 @@ use crate::audio_models as audio;
 
 use acemusic::addons::{Addons, Step15};
 use acemusic::fetch::{self, Hub, Progress, Source};
+use acemusic::pictures::Selection;
 use acemusic::plan::{Precision, Runtime};
 use anyhow::Result;
 use serde::Serialize;
@@ -22,11 +23,16 @@ pub struct Request {
     pub source: String,
     pub token: Option<String>,
     pub sheetsage2: bool,
+    #[serde(default)]
+    pub audio_encoder: bool,
     pub addons_only: bool,
     #[serde(default)]
     pub yue2: bool,
     #[serde(default)]
     pub audiocpp: Vec<String>,
+    /// Picture models that sd.cpp draws with.
+    #[serde(default)]
+    pub pictures: Vec<String>,
     #[serde(default)]
     pub step10: bool,
     pub step_lm: Option<String>,
@@ -42,6 +48,7 @@ struct Wanted {
     extra: Addons,
     audio: Vec<audio::Model>,
     packages: Vec<crate::audio_catalog::Selection>,
+    pictures: Selection,
     reuse_engine: bool,
 }
 
@@ -63,6 +70,7 @@ fn wanted(request: &Request) -> Result<Wanted> {
         yue2: request.yue2,
         step10: request.step10,
         sheetsage2: request.sheetsage2,
+        audio_encoder: request.audio_encoder,
     };
     let token = request.token.clone().filter(|text| !text.trim().is_empty());
     let root = match request.path.trim() {
@@ -71,6 +79,7 @@ fn wanted(request: &Request) -> Result<Wanted> {
     };
     let packages = crate::audio_catalog::select(&root, &request.audiocpp)?;
     let audio = audio::select(&root, &request.audiocpp)?;
+    let pictures = Selection::new(&request.pictures)?;
     let reuse_engine = !request.audiocpp.is_empty()
         && audio::saved_engine(&acemusic::settings::read()).is_some_and(|(id, _)| {
             request
@@ -94,6 +103,7 @@ fn wanted(request: &Request) -> Result<Wanted> {
             extra,
             audio,
             packages,
+            pictures,
             reuse_engine,
         });
     }
@@ -129,6 +139,7 @@ fn wanted(request: &Request) -> Result<Wanted> {
         extra,
         audio,
         packages,
+        pictures,
         reuse_engine,
     })
 }
@@ -238,6 +249,20 @@ pub fn offer(request: &Request) -> Result<Value> {
         audio_bytes += engine.size;
         remaining += engine.size;
     }
+    let picture_engine = wanted.pictures.engine_bytes()?;
+    if picture_engine > 0 {
+        missing.push("sd.cpp");
+    }
+    let mut picture_bytes = picture_engine;
+    remaining += picture_engine;
+    for (id, total, left) in wanted.pictures.sizes(&wanted.root) {
+        // Listed when any of its files is missing, also one counted for another model.
+        if !acemusic::pictures::model(id)?.present(&wanted.root) {
+            missing.push(id);
+        }
+        picture_bytes += total;
+        remaining += left;
+    }
     let mut unknown_size = false;
     let previews = wanted
         .audio
@@ -270,7 +295,7 @@ pub fn offer(request: &Request) -> Result<Value> {
         "folders": missing,
         "unknown_size": unknown_size,
         "needs_install": configure || wanted.extra.needs_install(&wanted.root),
-        "bytes": audio_bytes + wanted.extra.bytes() + wanted.files.iter().map(|file| file.size).sum::<u64>(),
+        "bytes": audio_bytes + picture_bytes + wanted.extra.bytes() + wanted.files.iter().map(|file| file.size).sum::<u64>(),
         "remaining_bytes": remaining,
     }))
 }
@@ -336,6 +361,15 @@ impl Downloads {
                 }
                 for package in &wanted.packages {
                     package.install(token.clone(), &downloads.cancel, &mut progress)?;
+                }
+                wanted
+                    .pictures
+                    .install(&wanted.root, &downloads.cancel, &mut progress)?;
+                let saved = acemusic::settings::read();
+                for (key, video) in [("picture_model", false), ("video_model", true)] {
+                    if let Some(id) = wanted.pictures.preferred(saved[key].as_str(), video) {
+                        acemusic::settings::merge(&json!({key: id}))?;
+                    }
                 }
                 if wanted.audio.iter().any(|model| model.sings())
                     || wanted.packages.iter().any(|package| package.sings())
@@ -411,6 +445,35 @@ mod tests {
         assert!(engine_wanted(false, false, std::iter::empty()));
         assert!(!engine_wanted(false, true, std::iter::empty()));
         assert!(!engine_wanted(true, false, std::iter::empty()));
+    }
+
+    #[test]
+    fn picture_models_are_offered_with_their_engine_and_without_music_models() {
+        let folder = tempfile::tempdir().unwrap();
+        let request = |pictures: &[&str]| -> Request {
+            serde_json::from_value(json!({
+                "path": folder.path(), "source": "auto", "addons_only": true,
+                "sheetsage2": false, "pictures": pictures,
+            }))
+            .unwrap()
+        };
+        assert!(offer(&request(&["another"])).is_err());
+        let result = offer(&request(&["flux2-klein"]));
+        if let Some(reason) = acemusic::pictures::unsupported() {
+            assert_eq!(result.unwrap_err().to_string(), reason);
+            return;
+        }
+        let offered = result.unwrap();
+        let engine = acemusic::pictures::engine().is_none();
+        let expected = if engine {
+            json!(["sd.cpp", "flux2-klein"])
+        } else {
+            json!(["flux2-klein"])
+        };
+        assert_eq!(offered["folders"], expected);
+        assert_eq!(offered["bytes"], offered["remaining_bytes"]);
+        let model = acemusic::pictures::model("flux2-klein").unwrap();
+        assert_eq!(offered["bytes"].as_u64().unwrap() > model.size(), engine);
     }
 
     #[test]
@@ -505,9 +568,11 @@ mod tests {
             source: "huggingface".into(),
             token: None,
             sheetsage2: true,
+            audio_encoder: false,
             addons_only: true,
             yue2: true,
             audiocpp: vec![],
+            pictures: vec![],
             step10: false,
             step_lm: None,
             step_dit: None,
@@ -570,6 +635,17 @@ mod tests {
         assert_eq!(
             offer(&request).unwrap()["folders"],
             json!(["sheetsage2/SheetSage2", "sheetsage2/MERT-v2-FullSong"])
+        );
+        request.sheetsage2 = false;
+        request.audio_encoder = true;
+        // The tokenizer adapts the BF16 language model, which comes with it.
+        assert_eq!(
+            offer(&request).unwrap()["folders"],
+            json!([
+                "audio-encoder/ms2",
+                "audio-encoder/tokenizer",
+                "lm"
+            ])
         );
     }
 }

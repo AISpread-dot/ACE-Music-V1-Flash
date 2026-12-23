@@ -130,7 +130,7 @@ powershell -ExecutionPolicy Bypass -File src/tools/install.ps1 -Rollback
 
 Run from a source checkout without `-Archive`, `install.ps1` builds the program with `cargo build --release --locked` (Rust and the MSVC build tools) and installs the result.
 
-Both scripts write to `~/.local/bin` (`%USERPROFILE%/.local/bin`; `--prefix DIR`, `-Prefix DIR` or `ACEMUSIC_INSTALL_DIR` choose another directory), keep the previous program, and do not touch `PATH`, shell configuration, models or songs. They install the program; `acemusic setup` prepares Python and dependencies. Supply the model files separately. A service that is running during an installation keeps the program it was started with until it is stopped and started again.
+Both scripts write to `~/.local/bin` (`%USERPROFILE%/.local/bin`; `--prefix DIR`, `-Prefix DIR` or `ACEMUSIC_INSTALL_DIR` choose another directory), keep the previous program, and do not touch `PATH`, shell configuration, models or songs. They install the program; `acemusic setup` prepares Python and dependencies. `acemusic download` fetches the models. A service that is running during an installation keeps the program it was started with until it is stopped and started again.
 
 `acemusic service start` always starts a detached background process. It waits for
 model readiness, then returns the terminal; Ctrl-C during that wait only exits the
@@ -215,17 +215,18 @@ MLX and PyTorch/vLLM also accept individual `--target`, `--drafter`, `--dit` and
 | `step15/` | ACE-Step 1.5 LM, DiT, Qwen3-Embedding, VAE |
 | `yue2/` and `yue2/vae/` | the YuE2 models, tokenizer and verified inference code |
 | `sheetsage2/` | optional transcription models and environment |
+| `audio-encoder/` | optional encoder and tokenizer for uploaded songs ([Covers](COVER.md)) |
 | `gguf/` | the converted files for the C++ backend |
 
 On Apple silicon, MLX uses the full `drafter/`. On NVIDIA, the default vLLM configuration generates songs with the language model alone. To enable optional drafting, run `acemusic setup --with-drafter`. Setup prepares the music vocabulary locally from the full drafter and enables it for the matching language model at the next automatic service start. The reviewed release supplies the BF16 drafter in `drafter/` for these target precisions.
 
 ## LoRA
 
-Choose **LoRA ＋** beside the running model. Browse the community on Hugging Face, download a matching adapter, then paste the absolute path to its `.safetensors` file or PEFT folder on the service machine. Flash and YuE2 use LM adapters. ACE-Step 1.0 and 1.5 use DiT adapters. Match the 1.5 size and variant.
+Choose **LoRA ＋** beside the running model. Browse the community on Hugging Face, download a matching adapter, then paste the absolute path to its `.safetensors` file or PEFT folder on the service machine. Flash takes an LM adapter (arrangement, melody, singing), a DiT adapter (timbre and sound), or one of each. YuE2 uses LM adapters. ACE-Step 1.0 and 1.5 use DiT adapters. Match the 1.5 size and variant.
 
-One standard linear LoRA is active at a time. Strength defaults to 1 and must be above 0 and at most 2. Loading and unloading restart the service. Changing models clears the adapter. Songs keep their LoRA label and strength. To resume, restore the same weights and strength.
+One standard linear LoRA is active at a time, or one per model on Flash. A Flash DiT LoRA needs the PyTorch or MLX audio backend. Strength defaults to 1 and must be above 0 and at most 2. Loading and unloading restart the service. Changing models clears the adapter. Songs keep their LoRA label and strength. To resume, restore the same weights and strength.
 
-For a command-line launch, use `acemusic service start --lora /path/to/style.safetensors --lora-scale 0.75`. Restart from the command line to change that choice. Flash on C++ also needs the Python `gguf` package.
+For a command-line launch, use `acemusic service start --lora /path/to/style.safetensors --lora-scale 0.75`. Add `--dit-lora /path/to/sound.safetensors --dit-lora-scale 0.75` for the Flash DiT, with or without `--lora`. Restart from the command line to change that choice. Flash on C++ also needs the Python `gguf` package.
 
 ## If Flash fails to warm up
 

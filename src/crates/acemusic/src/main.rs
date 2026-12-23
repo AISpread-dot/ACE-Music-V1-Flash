@@ -2,6 +2,7 @@
 mod args;
 mod client;
 mod daemon;
+mod mcp;
 mod profile_report;
 mod score;
 mod service;
@@ -57,13 +58,14 @@ fn download_optional(
 ) -> anyhow::Result<i32> {
     let root = model_directory(options, &acemusic::settings::read())?;
     extra.sheetsage2 = options.get_flag("sheetsage2");
+    extra.audio_encoder = options.get_flag("audio-encoder");
     let dry = options.get_flag("dry-run");
     let mut folders = Vec::new();
     let (bytes, remaining) = if dry {
         extra.offer(&root, &mut folders)
     } else {
         // The downloader verifies every file itself. Avoid a second hash pass.
-        folders = extra.directories();
+        folders = extra.folders();
         (extra.bytes(), 0)
     };
     let json = options.get_flag("json");
@@ -261,6 +263,7 @@ fn download(options: &clap::ArgMatches, python: Option<&std::path::Path>) -> any
     }
     let extra = acemusic::addons::Addons {
         sheetsage2: !preparing && options.get_flag("sheetsage2"),
+        audio_encoder: !preparing && options.get_flag("audio-encoder"),
         ..Default::default()
     };
     let files = fetch::select(&remote, &folders);
@@ -477,6 +480,7 @@ fn run() -> anyhow::Result<i32> {
         };
         let extra = acemusic::addons::Addons {
             sheetsage2: options.get_flag("sheetsage2"),
+            audio_encoder: options.get_flag("audio-encoder"),
             ..explicit
         };
         if selection.any() && options.get_flag("with-drafter") {
@@ -549,6 +553,9 @@ fn run() -> anyhow::Result<i32> {
             report["models"] = serde_json::json!(root);
             report["yue2"] = extra.yue2.into();
             report["sheetsage2"] = extra.sheetsage2.into();
+            if extra.audio_encoder {
+                report["audio_encoder"] = true.into();
+            }
         }
         let python = if selection.any() && !install_model {
             let runtime =
@@ -578,6 +585,10 @@ fn run() -> anyhow::Result<i32> {
         } else if let Some(path) = report["python"].as_str() {
             println!("Python: {path}");
         }
+        return Ok(0);
+    }
+    if name == "mcp" {
+        mcp::serve()?;
         return Ok(0);
     }
     if name == "update" {
