@@ -12,7 +12,7 @@ Drag a library song into **Reference song** and describe the arrangement you wan
 
 A cover keeps a song's melody and chords and changes everything else: style, instruments, voice, lyrics. The model plans the new song from your description, then follows a musical score you give it instead of writing its own, and writes the music from there. The score's tempo, key and metre go into the plan.
 
-**On the page**: upload the song with **Upload audio** in the library (or pick a song you made), open it and press **Cover**. An uploaded song takes its title, lyrics and description (comment) from the file's tags when it has them; otherwise they stay empty, and you can write them in the song view. The first time, the page shows how to install SheetSage2 (below) and asks for its folder; **Check** runs it once to confirm. SheetSage2 then turns the song into a score, which is kept with the song and opens in the score panel, where you can play and edit it. A song this model made with a score uses its own. Then drag the song from the library onto **Reference song** in Create (its lyrics fill an empty lyrics field), write a description, and press **Generate**: the cover follows the score and is as long as the song. A song is transcribed once: dragging it in again, or generating again, reuses its score, and the reference stays when the page is reloaded. A score from elsewhere can be pasted with **Paste ABC** on **Reference song**, or dropped there as an `.abc` file.
+**On the page**: upload the song with **Upload audio** in the library (or pick a song you made), open it and press **Make a cover**. An uploaded song takes its title, lyrics and description (comment) from the file's tags when it has them; otherwise they stay empty, and you can write them in the song view. The first time, the page shows how to install SheetSage2 (below) and asks for its folder; **Check** runs it once to confirm. SheetSage2 then turns the song into a score, which is kept with the song and opens in the score panel, where you can play and edit it. A song this model made with a score uses its own. Then drag the song from the library onto **Reference song** in Create (its lyrics fill an empty lyrics field), write a description, and press **Generate**: the cover follows the score and is as long as the song. A song is transcribed once: dragging it in again, or generating again, reuses its score, and the reference stays when the page is reloaded. A score from elsewhere can be pasted with **Paste ABC** on **Reference song**, or dropped there as an `.abc` file.
 
 The rest of this section does the same from the command line.
 
@@ -46,4 +46,30 @@ acemusic run "Acoustic folk, fingerpicked guitar, soft female vocal" \
 
 `acemusic run "…" --cover song.mp3` does both steps at once: it uploads the song, has SheetSage2 transcribe it (after `acemusic sheetsage2 FOLDER` has set it up), and makes the cover as long as the original.
 
-Give `--duration` the length of the original song. A cover made this way and transcribed again kept the vocal pitches in 30 of 31 bars and the chords in all of them. On the page, an imported or edited score can also start a cover: **Generate audio from this musical score** then makes a new song from the form. Over HTTP, `POST /api/library/upload` takes an audio file as the body and adds it to the library, `POST /api/sessions/{id}/score` returns a song's score (transcribing it with SheetSage2 when it has none), and that ABC goes as `score` with the other fields of `/api/sessions`.
+Give `--duration` the length of the original song. A cover made this way and transcribed again kept the vocal pitches in 30 of 31 bars and the chords in all of them. On the page, an imported or edited score can also start a cover: **Generate audio** then makes a new song from the form. Over HTTP, `POST /api/library/upload` takes an audio file as the body and adds it to the library, `POST /api/sessions/{id}/score` returns a song's score (transcribing it with SheetSage2 when it has none), and that ABC goes as `score` with the other fields of `/api/sessions`.
+
+## Continue or re-render an uploaded song
+
+An upload is audio only. The optional audio encoder turns it into what Flash works with, an audio latent and music tokens, so **Regenerate from a point** and **Render the audio again** work on it:
+
+In the desktop app, select **Audio encoder** on the setup screen. On the command line:
+
+```sh
+acemusic setup --audio-encoder
+acemusic upload song.mp3
+acemusic edit SONG_ID --description "Folk, male vocal, acoustic guitar" --lyrics-file words.txt
+acemusic encode SONG_ID
+acemusic retake SONG_ID --at 30 -o continued.flac
+acemusic rerender SONG_ID -o again.flac
+```
+
+On the page, open the uploaded song and choose **Encode this song** under **Regenerate from a point**. Fill in the description first: a new version cannot be made without one. The description and lyrics also help the tokenizer. They can change after encoding, and new versions use the current text.
+
+- `retake` keeps the recording up to the cut and generates the rest. `rerender` keeps the music tokens and makes all of the audio again. It also works on generated songs.
+- The tokens are an estimate of the recording. A re-render follows its melody, harmony and timing but isn't a copy, and voices and details change. Its tempo and key aren't measured, so the plan leaves them out.
+- Songs of up to 600 seconds can be encoded. Encoding waits for a running song. If the GPU has no room for it next to the loaded models, the service unloads them and loads them again afterwards.
+- On an RTX 3090, a 60-second song took 10.4 seconds to encode with the models loaded. Tokenizing a 60-second latent peaked at 4.7 GiB of GPU memory, and a 224-second one at 6.1 GiB.
+- The encoder runs with MLX on Apple silicon and with PyTorch elsewhere. On one 60-second song the two gave the same token for 96.1% of the frames. On an M1 MacBook Air with 16 GB, encoding a 61.4-second song took 86.0 seconds. A Mac with less than 24 GiB of memory unloads the models before it encodes.
+- The tokenizer adapts the BF16 language model, so setup downloads `lm/` (3.9 GB) when it's missing.
+
+The weights are the [MS2 latent encoder](https://huggingface.co/mcnameface/ACE-Music-v1-Flash-MS2-Latent-Encoder) and the [LM audio tokenizer](https://huggingface.co/HoppouAI/ACE-Music-v1-Flash-LM-Audio-Tokenizer), under the ACE Music v1 Flash Community License. Their pages add that both are for research, learning and personal use only.
