@@ -58,7 +58,7 @@ acemusic run "warm indie folk, fingerpicked guitar, soft female vocal" -o folk.f
 | 音频输出位置 | 命令 |
 | --- | --- |
 | 文件 | `acemusic run "…" -o song.flac` |
-| 其他格式 | `-o song.mp3`、`-o song.wav`、`-o song.m4a`（AAC）、`-o song.opus`，或 `--format mp3` |
+| 其他格式 | `-o song.mp3`、`-o song.wav`、`-o song.m4a`（AAC）、`-o song.opus`、`-o song.ogg`（Vorbis），或 `--format mp3` |
 | 管道或重定向 | `acemusic run "…" > song.flac`，或 `-o -` |
 | 当前文件夹 | 在终端中运行 `run` 时不加 `-o`，会将歌曲保存为以标题命名的 FLAC 文件 |
 
@@ -184,7 +184,7 @@ acemusic export 71e7e6b0 -o song.mp3
 acemusic export 71e7e6b0 --format wav > song.wav
 ```
 
-`export` 将曲库中的歌曲保存为 FLAC、MP3、WAV、AAC（`.m4a`）或 Opus 文件，音频为 48 kHz 立体声，响度统一到 −16 LUFS。默认根据文件扩展名确定格式，也可用 `--format` 指定。除 Mac 外，AAC 需要 FFmpeg。已停止生成的歌曲同样可以导出，文件中包含已生成的部分。
+`export` 将曲库中的歌曲保存为 FLAC、MP3、WAV、AAC（`.m4a`）、Opus 或 Ogg Vorbis（`.ogg`）文件，音频为 48 kHz 立体声，响度统一到 −16 LUFS。默认根据文件扩展名确定格式，也可用 `--format` 指定。除 Mac 外，AAC 需要 FFmpeg。已停止生成的歌曲同样可以导出，文件中包含已生成的部分。
 
 <a id="scores"></a>
 
@@ -235,6 +235,33 @@ acemusic retake 71e7e6b0 --at 30 --seed 43 -o variation.flac
 ```
 
 切点会向下对齐到完整的音乐 token 边界，每个 token 为 80 ms。例如，`--at 5` 的实际切点是 4.96 s。
+
+`retake --lyrics-file` 和 `--description` 可以修改重新生成部分所用的文本。
+
+`replace` 重新生成已完成歌曲中的一段，其余部分保留，同样保存为一首新歌：
+
+```sh
+acemusic replace 71e7e6b0 --from 28.5 --to 33 --lyrics-file changed.txt -o new-line.flac
+acemusic replace 71e7e6b0 --from 46 --to 46 --length 8 -o with-a-break.flac
+acemusic replace 71e7e6b0 --from 30 --to 46 --length 0 -o shorter.flac
+```
+
+第一条命令替换 4.5 秒，第二条插入 8 秒，第三条剪掉 16 秒。说明：
+
+- 要改歌词，请传入整首歌的歌词并只改那一句，片段从这句开始的位置起。从器乐间奏开始的片段可能仍是器乐。
+- 时间按 80 毫秒取整。每个接缝旁最多 0.64 秒会重新渲染以便衔接，其余音频与原曲逐采样一致。
+- 知道片段之后从哪一句歌词开始时，模型会同时读取后面的音乐和歌词。默认是所改歌词的下一句，但改的是段落第一句时默认关闭，因为模型先读了后文往往会漏唱新词；`--next-line` 用歌词行号指定另一句，0 表示关闭。没有指定时，新段落可能提前唱到后面的歌词，上传的歌曲尤其如此。
+- 片段不能从 0 秒开始，因为模型需要有前面的音乐可以接续。开头只能剪掉。
+- 使用新歌词或新描述时，新歌不再带有乐谱，因为乐谱包含旧内容。
+- 需要 PyTorch 或 MLX 音频后端。上传的歌曲须先[编码](COVER.md)。
+
+`rerender` 用相同的音乐 token 重新生成全部音频。`--strength` 小于 1 时从歌曲自身的潜变量开始，数值越小越接近原曲：
+
+```sh
+acemusic rerender 71e7e6b0 --strength 0.3 -o close.flac
+```
+
+在 RTX 3090 上，模型已加载时，替换 90 秒歌曲中的 15 秒用了 5.2 秒。
 
 <a id="covers"></a>
 
@@ -376,6 +403,18 @@ Recommended (Apple Max and Ultra class)
 
 `acemusic update` 会向 GitHub 查询是否发布了新版本，并显示安装方法。它自身不会安装任何内容。
 
+<a id="songs-made-online"></a>
+
+### 在线制作歌曲
+
+```sh
+export ACE_API_KEY=…
+acemusic service start --model acemusic-api --api-model acemusic1.1-preview
+acemusic run "Upbeat synth pop, bright female vocal, 120 BPM" --lyrics-file words.txt -o song.flac
+```
+
+歌曲由 [ACE Music API](APP.md#songs-made-online) 制作，每首都计入你的 Key，不用下载任何东西。`--api-model` 可选 `acemusic1.0`（默认）或 `acemusic1.1-preview`，只有后者支持 `--score` 和 `--cover`。在 **设置** › **Provider** 填写的 Key 优先于 `ACE_API_KEY`。`--duration` 为 30 到 360 秒。速度、调性和拍号请写进描述。`pause` 和 `resume` 不会重复下单，`stop` 停掉的歌仍然计费。
+
 <a id="measure-speed"></a>
 
 ## 测速
@@ -452,6 +491,7 @@ acemusic run "Acoustic folk, soft female vocal, 96 BPM" \
 | `ACEMUSIC_RUNTIME_DIR` | 程序管理的 Python 环境所在位置 |
 | `ACEMUSIC_UV` | `setup` 使用的 `uv` 程序 |
 | `ACEMUSIC_MODEL_REPOSITORY` | 为 `download` 指定其他模型仓库 |
+| `ACE_API_KEY` | [在线制作歌曲](APP.md#songs-made-online)的 Key，设置里没有填写时使用；服务启动时读取 |
 | `HF_TOKEN`、`HF_ENDPOINT`、`MODELSCOPE_API_TOKEN`、`MODELSCOPE_DOMAIN` | 两个模型平台的访问令牌和镜像地址 |
 | `ACEMUSIC_ABC2MIDI`、`ACEMUSIC_ABC2XML` | 乐谱转换工具 |
 | `ACEMUSIC_AUDIOCPP_SERVER` | 你自己的 [audio.cpp](AUDIOCPP.md) 服务器程序的绝对路径；设置后不使用已安装的版本 |

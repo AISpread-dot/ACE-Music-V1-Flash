@@ -136,6 +136,38 @@ class PromptTest(unittest.TestCase):
                 with self.subTest(model=model, values=values), self.assertRaisesRegex(ValueError, "Flash"):
                     Executor._normalize(session, values)
 
+    def test_hissyfilter_is_refused_when_the_flash_decoder_does_not_run(self):
+        import re
+        from types import SimpleNamespace
+
+        from acemusic.engine import NO_HISSYFILTER, Executor
+
+        song = {"caption": "Guitar", "hissyfilter": 0.4}
+        for model in ("step10", "step_dit", "yue2", "audiocpp"):
+            session = SimpleNamespace(step10=False, step_dit=None, yue2=False, audiocpp=None)
+            setattr(session, model, True)
+            with self.subTest(model=model), self.assertRaisesRegex(ValueError, "only on Flash"):
+                Executor._normalize(session, song)
+        flash = SimpleNamespace(step10=False, step_dit=None, yue2=False)
+        with self.assertRaisesRegex(ValueError, re.escape(NO_HISSYFILTER)):
+            Executor._normalize(flash, song)
+        # Zero is off. The request is still a plan, so that error stays.
+        preview = SimpleNamespace(step10=False, step_dit=True, yue2=False)
+        with self.assertRaisesRegex(ValueError, "Plan editing requires Flash"):
+            Executor._normalize(preview, {"abc": False, "music": False, "hissyfilter": 0})
+        out_of_range = SimpleNamespace(step10=True, step_dit=None, yue2=False)
+        with self.assertRaisesRegex(ValueError, "between 0 and 1"):
+            Executor._normalize(out_of_range, {"caption": "Guitar", "hissyfilter": 2})
+        ready = SimpleNamespace(
+            step10=False,
+            step_dit=None,
+            yue2=False,
+            args=SimpleNamespace(fixed_window=False, commands=True),
+            info={"hissyfilter": True, "max_batch": 1},
+        )
+        kept = Executor._normalize(ready, song)
+        self.assertEqual(kept["options"]["hissyfilter"], 0.4)
+
     def test_a_planner_that_ignores_the_edited_prefix_stops_retrying(self):
         class IgnoresPrefix(ScriptedLM):
             def sample(self, state, **args):
@@ -206,6 +238,56 @@ class PromptTest(unittest.TestCase):
             state = [v["state"] for e, v in events if e == "checkpoint"][-1]
             self.assertEqual(state["condition"]["bpm"], wanted["bpm"])
             self.assertIn("caption: A song", state["plan"])
+
+    def test_the_request_s_metre_tempo_and_key_open_the_score(self):
+        """Issue #287: the score followed the style's usual metre, whatever was asked for."""
+
+        class Opening(ScriptedLM):
+            """Writes the header lines it is left, a few at a time, then the notes."""
+
+            def __init__(self):
+                super().__init__()
+                self.openings = []
+
+            def sample(self, state, *, seed, limit, cancel, emit):
+                if state["stage"] != "abc":
+                    return super().sample(state, seed=seed, limit=limit, cancel=cancel, emit=emit)
+                text = self.decode(state["ids"])
+                self.openings.append(text)
+                lines = "" if "\nK:" in text else "K:C\n"
+                for name, line in (("Q", "Q:1/4=80\n"), ("L", "L:1/32\n"), ("M", "M:4/4\n")):
+                    if f"\n{name}:" not in text:
+                        lines = line + lines
+                whole = text + lines + "CDEF GABc|\n</abc>"
+                state["ids"] = self.encode(whole[:limit])
+                return ("length", None) if len(whole) > limit else ("stop", "</abc>")
+
+        voices = 'V: Vocal clef=treble name="Vocal Melody" snm="Vocal"\nV: Ins clef=treble name="Ins Melody" snm="Inst."\n'
+        cases = (
+            ({"timesignature": "3/4"}, "X:1\nT:\nM:3/4\n", {"timesignature": "3"}),
+            ({"timesignature": "6"}, "X:1\nT:\nM:6/8\n", {"timesignature": "6"}),
+            ({"bpm": 150}, "X:1\nT:\nM:4/4\nL:1/32\nQ:1/4=150\n", {"bpm": "150"}),
+            (
+                {"keyscale": "F# minor"},
+                f"X:1\nT:\nM:4/4\nL:1/32\nQ:1/4=80\n{voices}K:F#m\n",
+                {"keyscale": "F# minor", "bpm": "80"},
+            ),
+            (
+                {"timesignature": "3/4", "bpm": 92.5, "keyscale": "B♭ major"},
+                f"X:1\nT:\nM:3/4\nL:1/32\nQ:1/4=92.5\n{voices}K:Bb\n",
+                {"timesignature": "3", "bpm": "92.5", "keyscale": "B♭ major"},
+            ),
+        )
+        for given, opening, plan in cases:
+            lm = Opening()
+            events = run_job(lm, validate_options({"caption": "A song", "abc": True, **given}))
+            self.assertEqual(lm.openings[-1], opening, given)
+            state = [v["state"] for e, v in events if e == "checkpoint"][-1]
+            self.assertTrue(state["abc"].startswith(opening), given)
+            for key, value in plan.items():
+                self.assertEqual(str(state["metadata"][key]), value, given)
+            # The page is told of one score, not of each header line that was sampled.
+            self.assertEqual([v["stage"] for e, v in events if e == "stage_end"].count("abc"), 1)
 
     def test_a_score_that_agrees_with_the_plan_leaves_it_alone(self):
         lm = ScoringLM(score="X:1\nM:4/4\nQ:1/4=176\nL:1/8\nK:E\nCDEF GABc|\n</abc>")
@@ -335,6 +417,16 @@ class PromptTest(unittest.TestCase):
             else:
                 with self.assertRaises(ValueError):
                     validate_options(values)
+
+    def test_a_long_description_is_not_reported_missing(self):
+        """A description that is present and too long says so. A blank one keeps the old refusal."""
+        with self.assertRaises(ValueError) as too_long:
+            validate_options({"caption": "A song", "lyrics": "y" * 4091})
+        self.assertEqual(str(too_long.exception), "The description and lyrics must fit 4096 characters together")
+        with self.assertRaises(ValueError) as missing:
+            validate_options({"caption": "   ", "lyrics": "words"})
+        self.assertEqual(str(missing.exception), "caption is required and combined text must fit 4096 characters")
+        validate_options({"caption": "A song", "lyrics": "y" * (4096 - len("A song"))})
 
     def test_the_caption_splice_keeps_the_plan_valid(self):
         """The given description replaces the model's whatever form it wrote it in."""

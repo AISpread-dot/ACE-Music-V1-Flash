@@ -216,6 +216,33 @@ acemusic retake 71e7e6b0 --at 30 --seed 43 -o variation.flac
 
 The cut is rounded down to a whole music token, 80 ms: `--at 5` cuts at 4.96 s.
 
+`retake --lyrics-file` and `--description` change the text for the part that is written again.
+
+`replace` writes one part of a finished song again and keeps the rest, also as a new song:
+
+```sh
+acemusic replace 71e7e6b0 --from 28.5 --to 33 --lyrics-file changed.txt -o new-line.flac
+acemusic replace 71e7e6b0 --from 46 --to 46 --length 8 -o with-a-break.flac
+acemusic replace 71e7e6b0 --from 30 --to 46 --length 0 -o shorter.flac
+```
+
+The first command replaces 4.5 seconds, the second inserts 8 seconds and the third cuts 16 seconds out. Notes:
+
+- To change words, pass the whole song's lyrics with that line changed, and start the section where the line starts. A section that starts in an instrumental break can stay instrumental.
+- Times are rounded to 80 ms. Up to 0.64 seconds next to each join is rendered again to blend the parts. All other audio is the original's, sample for sample.
+- The model reads the music and the words that follow the section when it knows which line they start with. It takes the line after the words you changed, unless they begin a verse: there the new words were often left out when the model had read ahead. `--next-line` gives another one, as the line's number in the lyrics, and 0 turns this off. Without a line, the new part can run ahead into the words that follow, most often on uploaded songs.
+- A section can't start at 0, because the model needs music to continue from. Only cutting the start works there.
+- New lyrics or a new description drop the score from the new song, because it holds the old ones.
+- It needs the PyTorch or MLX audio backend. An uploaded song has to be [encoded](COVER.md#continue-or-re-render-an-uploaded-song) first.
+
+`rerender` makes all of the audio again from the same music tokens. `--strength` below 1 starts from the song's own latent, so lower values stay closer to it:
+
+```sh
+acemusic rerender 71e7e6b0 --strength 0.3 -o close.flac
+```
+
+On an RTX 3090, replacing 15 seconds of a 90-second song took 5.2 seconds with the models loaded.
+
 ## Covers
 
 A cover keeps a song's melody and chords and writes a new arrangement from your description. The melody comes from the song's score; for an uploaded song, SheetSage2 transcribes it first.
@@ -344,6 +371,16 @@ A download that is interrupted continues where it stopped when the command is ru
 
 `acemusic update` asks GitHub whether a newer release is published and prints how to install it. It installs nothing itself.
 
+### Songs made online
+
+```sh
+export ACE_API_KEY=…
+acemusic service start --model acemusic-api --api-model acemusic1.1-preview
+acemusic run "Upbeat synth pop, bright female vocal, 120 BPM" --lyrics-file words.txt -o song.flac
+```
+
+The [ACE Music API](APP.md#songs-made-online) makes the songs and bills each one to your key. Nothing is downloaded. `--api-model` is `acemusic1.0` (the default) or `acemusic1.1-preview`; only the second follows `--score` and `--cover`. A key entered in **Settings** › **Providers** is used before `ACE_API_KEY`. `--duration` takes 30 to 360 seconds. Write the tempo, key and meter in the description. `pause` and `resume` never order a song twice. A song you `stop` is still billed.
+
 ## Measure speed
 
 ```sh
@@ -412,6 +449,7 @@ In **Settings** › **AI assistants**, one click gives this skill to ChatGPT, Cl
 | `ACEMUSIC_RUNTIME_DIR` | Where the managed Python environment lives |
 | `ACEMUSIC_UV` | The `uv` program `setup` uses |
 | `ACEMUSIC_MODEL_REPOSITORY` | Another model repository for `download` |
+| `ACE_API_KEY` | Key for [songs made online](APP.md#songs-made-online), used when none is entered in Settings; read when the service starts |
 | `HF_TOKEN`, `HF_ENDPOINT`, `MODELSCOPE_API_TOKEN`, `MODELSCOPE_DOMAIN` | Access token and mirror for the two hubs |
 | `ACEMUSIC_ABC2MIDI`, `ACEMUSIC_ABC2XML` | The score converters |
 | `ACEMUSIC_AUDIOCPP_SERVER` | Absolute path of your own [audio.cpp](AUDIOCPP.md) server program; used instead of the installed versions |

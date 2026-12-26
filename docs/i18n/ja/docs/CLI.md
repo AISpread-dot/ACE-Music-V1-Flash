@@ -58,7 +58,7 @@ acemusic run "warm indie folk, fingerpicked guitar, soft female vocal" -o folk.f
 | オーディオの出力先 | コマンド |
 | --- | --- |
 | ファイル | `acemusic run "…" -o song.flac` |
-| 別の形式 | `-o song.mp3`、`-o song.wav`、`-o song.m4a`（AAC）、`-o song.opus`、または `--format mp3` |
+| 別の形式 | `-o song.mp3`、`-o song.wav`、`-o song.m4a`（AAC）、`-o song.opus`、`-o song.ogg`（Vorbis）、または `--format mp3` |
 | パイプまたはリダイレクト | `acemusic run "…" > song.flac`、または `-o -` |
 | 現在のフォルダー | ターミナルで `-o` を付けずに `run` を実行すると、曲はタイトルを名前にした FLAC ファイルとして保存されます。 |
 
@@ -184,7 +184,7 @@ acemusic export 71e7e6b0 -o song.mp3
 acemusic export 71e7e6b0 --format wav > song.wav
 ```
 
-`export` は、ライブラリの曲を FLAC、MP3、WAV、AAC（`.m4a`）、Opus 形式で保存します。オーディオは 48 kHz ステレオで、ラウドネスは −16 LUFS にそろえられます。形式はファイルの拡張子で決まり、`--format` を指定した場合はそちらが優先されます。AAC には FFmpeg が必要です（Mac では不要）。生成を停止した曲も書き出せます。その場合、ファイルには生成済みの内容が保存されます。
+`export` は、ライブラリの曲を FLAC、MP3、WAV、AAC（`.m4a`）、Opus、Ogg Vorbis（`.ogg`）形式で保存します。オーディオは 48 kHz ステレオで、ラウドネスは −16 LUFS にそろえられます。形式はファイルの拡張子で決まり、`--format` を指定した場合はそちらが優先されます。AAC には FFmpeg が必要です（Mac では不要）。生成を停止した曲も書き出せます。その場合、ファイルには生成済みの内容が保存されます。
 
 <a id="scores"></a>
 
@@ -235,6 +235,33 @@ acemusic retake 71e7e6b0 --at 30 --seed 43 -o variation.flac
 ```
 
 カット位置は、音楽トークン 1 個分（80 ms）単位で切り捨てられます。`--at 5` なら 4.96 s の位置になります。
+
+`retake --lyrics-file` と `--description` で、作り直す部分のテキストを変えられます。
+
+`replace` は完成した曲の一部だけを作り直し、残りを保ちます。結果は新しい曲になります。
+
+```sh
+acemusic replace 71e7e6b0 --from 28.5 --to 33 --lyrics-file changed.txt -o new-line.flac
+acemusic replace 71e7e6b0 --from 46 --to 46 --length 8 -o with-a-break.flac
+acemusic replace 71e7e6b0 --from 30 --to 46 --length 0 -o shorter.flac
+```
+
+1 つ目は 4.5 秒を置き換え、2 つ目は 8 秒を挿入し、3 つ目は 16 秒を切り取ります。注意点は次のとおりです。
+
+- 歌詞を変えるには、その行だけを変えた曲全体の歌詞を渡し、区間をその行の始まりに合わせます。間奏から始まる区間は歌のないままになることがあります。
+- 時刻は 80 ms 単位に丸めます。つなぎ目の隣は最大 0.64 秒を作り直してなじませます。それ以外の音声は元の曲とサンプル単位で同じです。
+- 区間の後がどの行から始まるかわかると、モデルは後に続く音楽と歌詞も読みます。既定では変えた歌詞の次の行です。ただし段落の最初の行から変えた場合は無効です。先を読むと新しい歌詞が歌われないことが多いためです。`--next-line` で別の行を歌詞の行番号で指定でき、0 で無効になります。行がないと、新しい部分が先の歌詞まで歌うことがあり、アップロードした曲で特に起こります。
+- 区間を 0 秒から始めることはできません。モデルには続きを書くための音楽が必要です。冒頭は切り取りだけができます。
+- 歌詞や説明を変えると、古い内容を含む楽譜は新しい曲に残りません。
+- PyTorch または MLX のオーディオバックエンドが必要です。アップロードした曲は先に[エンコード](COVER.md)してください。
+
+`rerender` は同じ音楽トークンから音声をすべて作り直します。`--strength` を 1 未満にすると曲自身の潜在表現から始めるため、小さいほど元の曲に近くなります。
+
+```sh
+acemusic rerender 71e7e6b0 --strength 0.3 -o close.flac
+```
+
+RTX 3090 では、モデルを読み込んだ状態で 90 秒の曲の 15 秒を置き換えるのに 5.2 秒かかりました。
 
 <a id="covers"></a>
 
@@ -376,6 +403,18 @@ Recommended (Apple Max and Ultra class)
 
 `acemusic update` は、新しいリリースが公開されているかを GitHub に問い合わせ、インストール方法を表示します。コマンド自体は何もインストールしません。
 
+<a id="songs-made-online"></a>
+
+### オンラインで曲を作る
+
+```sh
+export ACE_API_KEY=…
+acemusic service start --model acemusic-api --api-model acemusic1.1-preview
+acemusic run "Upbeat synth pop, bright female vocal, 120 BPM" --lyrics-file words.txt -o song.flac
+```
+
+曲は [ACE Music API](APP.md#songs-made-online) が作り、1 曲ごとにキーへ請求されます。ダウンロードは不要です。`--api-model` は `acemusic1.0`（既定）か `acemusic1.1-preview` で、`--score` と `--cover` に対応するのは後者だけです。**設定** › **プロバイダー** で入力したキーは `ACE_API_KEY` より優先されます。`--duration` は 30～360 秒です。テンポ、キー、拍子は説明に書いてください。`pause` と `resume` で注文が重なることはありません。`stop` で止めた曲にも料金がかかります。
+
 <a id="measure-speed"></a>
 
 ## 速度を測定する
@@ -452,6 +491,7 @@ acemusic run "Acoustic folk, soft female vocal, 96 BPM" \
 | `ACEMUSIC_RUNTIME_DIR` | 管理対象の Python 環境の保存先です。 |
 | `ACEMUSIC_UV` | `setup` が使う `uv` プログラムです。 |
 | `ACEMUSIC_MODEL_REPOSITORY` | `download` で使う別のモデルリポジトリです。 |
+| `ACE_API_KEY` | [オンライン生成](APP.md#songs-made-online)のキーです。設定で入力していないときに使われ、サービスの起動時に読み込まれます。 |
 | `HF_TOKEN`, `HF_ENDPOINT`, `MODELSCOPE_API_TOKEN`, `MODELSCOPE_DOMAIN` | 2 つのモデルハブのアクセストークンとミラーです。 |
 | `ACEMUSIC_ABC2MIDI`, `ACEMUSIC_ABC2XML` | 楽譜の変換ツールです。 |
 | `ACEMUSIC_AUDIOCPP_SERVER` | 自分で用意した [audio.cpp](AUDIOCPP.md) サーバープログラムの絶対パスです。インストール済みの版の代わりに使われます。 |
