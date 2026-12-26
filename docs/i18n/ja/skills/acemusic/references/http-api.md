@@ -77,7 +77,7 @@ Web ページと `acemusic` コマンドは、このサービス（`acemusic ser
 | `score_octaves` | −2〜2：`score` のボーカル声部をオクターブ単位で移動してから、その楽譜に従います。 |
 | `score_semitones` | −12〜12：`score` 全体を別の調に移してから、その楽譜に従います。 |
 | `reference_id` | ACE-Step 1.5 専用。音声のある完成済みの曲の完全な ID |
-| `bpm`, `keyscale`, `timesignature` | 計画内の値を置き換えます（`keyscale` は `B♭ major` など、`timesignature` は 1 小節あたりの拍数です）。 |
+| `bpm`, `keyscale`, `timesignature` | 計画内の値を置き換えます（`keyscale` は `B♭ major` など、`timesignature` は `3/4` など、または 1 小節あたりの拍数です）。モデルが書く楽譜のヘッダーも同じ値になります。 |
 | `language` | 計画に書き込む歌唱の言語です。`en` のようなコード 1 つで指定します。 |
 | `plan_caption` | 計画の説明を置き換えます（最大 2048 文字）。音楽トークンと DiT はこの説明に従います。仮の値（`N/A`）やモデル用のマーカーは拒否されます。 |
 | `plan_caption_prompt` | `true`：計画の後の段階が、`caption` の代わりに `plan_caption` を読みます。`plan_caption` が必要です。説明、歌詞、見出しは合わせて 4096 文字以内にしてください。デフォルトは `false` です。 |
@@ -92,7 +92,7 @@ Web ページと `acemusic` コマンドは、このサービス（`acemusic ser
 | リクエスト | レスポンス |
 | --- | --- |
 | `GET /api/sessions/{id}` | `{"id", "status", "options", "song": {"title", "rating", "workspace", "cover"}}` |
-| `GET /api/sessions/{id}/flac`, `/mp3`, `/wav`, `/m4a`, `/opus` | ラウドネスを −16 LUFS にそろえた、48 kHz ステレオのオーディオファイルです。`/m4a`（AAC）には FFmpeg が必要です（Mac では不要）。 |
+| `GET /api/sessions/{id}/flac`, `/mp3`, `/wav`, `/m4a`, `/opus`, `/ogg` | ラウドネスを −16 LUFS にそろえた、48 kHz ステレオのオーディオファイルです。`/m4a`（AAC）には FFmpeg が必要です（Mac では不要）。 |
 | `GET /api/export/formats` | `formats`：`id`、`media`、`available` と、使えない形式ではその理由 `reason` です。 |
 | `GET /api/sessions/{id}/pcm?start=S&end=E` | S から E までの生サンプルです（最大 32 s）。float32 のリトルエンディアンで、ステレオのインターリーブ形式です。 |
 | `POST /api/sessions/{id}/pause`, `/stop`, `/resume` `{}` | 曲の新しい状態です。 |
@@ -178,7 +178,7 @@ Web ページと `acemusic` コマンドは、このサービス（`acemusic ser
 | `POST /api/sessions/{id}/stems` `{"model": ID}` | 分離を開始し、実行中の状態を返します。インストール済みのモデルが 1 つだけなら `model` は省略できます。`status` が `running` でなくなるまで GET をポーリングします |
 | `POST /api/sessions/{id}/stems/cancel` `{}` | 分離またはトラックのタスクが実行中だった場合は `{"cancelled": true}` |
 | `GET /api/sessions/{id}/stems/{name}.opus` | 1 つのトラック。48 kHz ステレオ Opus で、`scale` で保存されています |
-| `GET /api/sessions/{id}/stems/{name}/audio.{format}` | 曲のレベルに戻した 1 つのトラック。`flac`、`mp3`、`wav`、`m4a`、`opus` |
+| `GET /api/sessions/{id}/stems/{name}/audio.{format}` | 曲のレベルに戻した 1 つのトラック。`flac`、`mp3`、`wav`、`m4a`、`opus`、`ogg` |
 | `POST /api/sessions/{id}/stems/{name}/notes` `{"model": ID}` | `tools.midi` のモデルでトラック（`mix` は曲全体）を MIDI に採譜します。`job.status` が `running` でなくなるまで GET をポーリングします |
 | `GET /api/sessions/{id}/stems/{name}/notes` | `model`、`family`、`license`、`seconds`、`parts`（`name`、`program`、`drums`、秒単位の `[start, end, pitch, velocity]` である `notes`） |
 | `GET /api/sessions/{id}/stems/{name}/notes.mid` | 採譜結果の MIDI ファイル |

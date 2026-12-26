@@ -26,6 +26,8 @@ from .backend import add_model_arguments, worker_commands
 from .host.encoding import child_environment, utf8_streams
 from .host.logging_setup import configure, get_logger
 from .host.worker_startup import noninteractive_dll_errors
+from .lm.conditions import dit_language
+from .lm.contract import is_instrumental_lyric, line_after_edit, replace_cot_caption
 from .options import SAMPLING_DEFAULTS, resolve_seed, validate_options
 from .pipeline import Pipeline
 from .process import NO_WINDOW
@@ -98,7 +100,22 @@ class Computation(Session):
                 data=dict(event=event, elapsed=perf_counter() - self.started, **fields),
             )
 
-    def save(self):
+    def deliver(self, values):
+        """Put a finished recording in place of what was played while it was made.
+
+        Positions already published stay valid: a shorter recording ends in silence."""
+        with self.lock:
+            missing = self.timeline.committed - len(values)
+            if missing > 0:
+                values = np.concatenate([values, np.zeros((missing, 2), "<f4")])
+            with self.pcm.open("r+b") as stream:
+                stream.write(np.ascontiguousarray(values, dtype="<f4"))
+                stream.truncate()
+            self.timeline.committed = len(values)
+        self.emit("audio", start=0, end=len(values), sample_rate=48000, retained=False, replaced=True)
+
+    def save(self, status=None):
+        """``status`` is what the song returns to if this process ends before the next save."""
         with self.lock:
             temporary = self.checkpoint.with_suffix(".tmp.npz")
             metadata = dict(
@@ -135,7 +152,7 @@ class Computation(Session):
                 "checkpoint",
                 file=self.checkpoint.name,
                 samples=self.timeline.committed,
-                status=self.status,
+                status=status or self.status,
             )
             if self.status in ("paused", "complete", "failed") and not self.finished:
                 # A member can pause while the rest of its assigned group is still computing.
@@ -156,7 +173,7 @@ class Computation(Session):
             return
         with np.load(self.directory / filename, allow_pickle=False) as saved:
             metadata = json.loads(saved["metadata"].item())
-            requires_latent = not self.options.get("upload") and self.options.get("model") not in ("ace-step-1.5", "yue2", "ace-step-1.0", "audiocpp")
+            requires_latent = not self.options.get("upload") and self.options.get("model") not in ("ace-step-1.5", "yue2", "ace-step-1.0", "audiocpp", "acemusic-api")
             self.state = metadata["state"]
             if "cover_latent" in saved:
                 self.cover_latent = saved["cover_latent"]
@@ -216,7 +233,8 @@ class Executor:
         self.yue2 = getattr(args, "yue2", False)
         self.step10 = getattr(args, "step10", False)
         self.audiocpp = getattr(args, "audiocpp", None)
-        self.whole_song = bool(self.step_dit or self.yue2 or self.step10 or self.audiocpp)
+        self.api_model = getattr(args, "api_model", None)
+        self.whole_song = bool(self.step_dit or self.yue2 or self.step10 or self.audiocpp or self.api_model)
         # worker_commands resolves defaults in-place. Preserve the explicit launch options
         # when probing another backend, whose default drafter and device may differ.
         self.launch_args = copy(args)
@@ -275,6 +293,14 @@ class Executor:
         try:
             from .lora import FLASH_DIT, configure as configure_lora
 
+            if self.api_model:
+                from .backend.acemusic_api import MODEL, Pipeline as ApiPipeline
+
+                if getattr(self.args, "lora", None) or getattr(self.args, "dit_lora", None):
+                    raise ValueError("The ACE Music API does not take local LoRA adapters")
+                self.pipeline = ApiPipeline(self.api_model)
+                self.info.update(readiness="ready", model=MODEL, dit_window_frames=None, **self.pipeline.describe())
+                return
             if self.audiocpp:
                 from .backend.audiocpp import MODEL, Pipeline as AudioCppPipeline
 
@@ -493,9 +519,11 @@ class Executor:
         return result
 
     def _normalize(self, values):
+        # Another program or service makes the songs: audio.cpp or the ACE Music API.
+        outside = getattr(self, "audiocpp", None) or getattr(self, "api_model", None)
         # A plan-only request must never start an expensive whole-song generation.
         plan_only = values.get("music") is False and values.get("abc") is False
-        if (self.step10 or self.yue2 or self.step_dit or getattr(self, "audiocpp", None)) and (
+        if (self.step10 or self.yue2 or self.step_dit or outside) and (
             plan_only or values.get("plan_caption") or values.get("plan_caption_prompt")
         ):
             raise ValueError("Plan editing requires Flash")
@@ -503,7 +531,20 @@ class Executor:
             raise ValueError("Direct source audio requires ACE-Step 1.5. Use a score for Flash or YuE2")
         if values.get("think") is False and not self.step_dit:
             raise ValueError("Generation without thinking requires ACE-Step 1.5")
-        if getattr(self, "audiocpp", None):
+        # Those models never run the Flash decoder. A stored strength would not filter the song.
+        not_flash = bool(self.step10 or self.yue2 or self.step_dit or outside)
+        strength = values.get("hissyfilter")
+        if strength not in (None, "", False):
+            try:
+                number = float(strength)
+            except (TypeError, ValueError):
+                number = 0
+            loaded = getattr(self, "info", {}).get("hissyfilter")
+            if 0 < number <= 1 and (not_flash or not loaded):
+                if not_flash:
+                    raise ValueError("The Hissyfilter runs only on Flash, after its audio decoder")
+                raise ValueError(NO_HISSYFILTER)
+        if outside:
             return self.pipeline.normalize(values)
         if self.step10:
             from .backend.step10.pipeline import normalize
@@ -518,8 +559,6 @@ class Executor:
 
             return normalize(values, self.args.step_lm, self.step_dit, self.root, vae=self.step_vae)
         normalized = validate_options({**values, "fixed_window": self.args.fixed_window})
-        if normalized.get("hissyfilter") and not self.info.get("hissyfilter"):
-            raise ValueError(NO_HISSYFILTER)
         # Custom workers can supply the depth they actually loaded in the ready message.
         depth = self.info.get("loop_depth")
         if depth is None and not self.args.commands:
@@ -710,13 +749,36 @@ class Executor:
             source = self.executions.get(data["source"]["id"])
         if source is None:
             source = self.computation(data["source"])
+        # The lock keeps a running source still. Changes go into a copy: its own render goes on.
+        with source.lock:
+            return self.new_version(copy(source), data)
+
+    def new_version(self, source, data):
+        """Make the requested version of ``source``, a song's computation or a copy of it."""
         if source.options.get("upload"):
             self.prepare_upload(source)
+        if "abc_prefix" not in data:
+            written = source.options["lyrics"]
+            self.describe_again(source, data.get("caption"), data.get("lyrics"))
         if data.get("hissyfilter") is not None:
             source.options = self.with_hissyfilter(source.options, data["hissyfilter"])
         source.branch_spec = (data["id"], data["attempt"])
+        strength = data.get("strength")
+        edits = "until" in data or (strength is not None and float(strength) != 1)
+        if edits and self.info.get("audio_backend") == "cpp":
+            raise ValueError("Replacing a section and variation strength need the PyTorch or MLX audio backend")
         if data.get("rerender"):
-            branch = source.rerender(self.root, data["seed"])
+            branch = source.rerender(self.root, data["seed"], None if strength is None else float(strength))
+        elif "until" in data:
+            length = data.get("length")
+            branch = source.replace(
+                self.root,
+                data["seed"],
+                float(data["seconds"]),
+                float(data["until"]),
+                None if length is None else float(length),
+                self.next_line(data.get("next_line"), written, source.options["lyrics"]),
+            )
         elif "abc_prefix" in data:
             branch = source.fork_score(self.root, data["seed"], str(data["abc_prefix"]))
             if "music" in data:
@@ -734,6 +796,44 @@ class Executor:
             "checkpoint": branch.checkpoint.name,
             "samples": branch.timeline.committed,
         }
+
+    @staticmethod
+    def next_line(given, old, new):
+        """The line sung after a section: as given, else the one after the changed words."""
+        if given is None:
+            return 1 if is_instrumental_lyric(new) else line_after_edit(old, new)
+        if isinstance(given, bool) or not float(given).is_integer() or not 0 <= int(given) <= len(new.splitlines()) + 1:
+            raise ValueError("next_line must be the number of a line of the lyrics, or 0")
+        return int(given)
+
+    @staticmethod
+    def describe_again(source, caption, lyrics):
+        """Give ``source`` another description or lyrics for the music and audio still to be made."""
+        options, state = source.options, source.state or {}
+        caption = options["caption"] if caption is None else str(caption).strip()
+        lyrics = options["lyrics"] if lyrics is None else str(lyrics).strip()
+        described = caption != options["caption"]
+        if not described and lyrics == options["lyrics"]:
+            return
+        if not state.get("condition"):
+            raise ValueError("This song has no plan to change")
+        # The score holds the old words and style, so the new music goes on from the audio alone.
+        options = {**options, "caption": caption, "lyrics": lyrics, "abc": False}
+        condition = {**state["condition"], "lyrics": lyrics}
+        condition["vocal_language"] = dit_language(condition.get("vocal_language"), lyrics)
+        # The language model's prompt is written again from the new text.
+        state = {**state, "prefix": None}
+        for name in ("abc", "abc_prompt_ids", "abc_tokens"):
+            state.pop(name, None)
+        options.pop("score", None)
+        if described:
+            for name in ("plan_caption", "plan_caption_prompt"):
+                options.pop(name, None)
+            condition.update(caption=caption, caption_source="given")
+            state["plan"] = replace_cot_caption(state["plan"], caption)
+            state["metadata"] = {**state["metadata"], "caption": caption}
+        validate_options(options)
+        source.options, source.state = options, {**state, "condition": condition}
 
     def with_hissyfilter(self, options, strength):
         """A copy of the options with another filter strength; the source song keeps its own."""
@@ -1379,6 +1479,7 @@ def main():
     add_model_arguments(parser)
     model = parser.add_mutually_exclusive_group()
     model.add_argument("--audiocpp")
+    model.add_argument("--api-model")
     model.add_argument("--step10", action="store_true")
     model.add_argument("--yue2", action="store_true")
     parser.add_argument("--step-lm", choices=("4B", "0.6B"), default="4B")

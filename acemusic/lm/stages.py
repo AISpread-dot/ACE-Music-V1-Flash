@@ -18,7 +18,7 @@ from . import contract
 from ..host.encoding import utf8_streams
 from ..host.loading import WarmupTimer, model_load, report_model_loads
 from ..host.logging_setup import configure, get_logger
-from ..options import SAMPLING_DEFAULTS, score_metas
+from ..options import SAMPLING_DEFAULTS, metre_fraction, score_header, score_metas
 from ..host.triton_debug import install as install_triton_debug
 
 log = get_logger("lm")
@@ -144,6 +144,10 @@ REPEAT_LIMIT = 16
 REPEAT_LIMIT_UNPENALIZED = 10 * contract.MUSIC_TOKEN_RATE_HZ
 # How often a song's music stage starts again from before such a run before it fails.
 REPEAT_RECOVERIES = 3
+# How often a section starts again after the model ended the song inside it.
+SECTION_RETRIES = 5
+# How much longer than the song the plan says it is, while a section is written with what follows.
+SECTION_PLAN_LENGTH = 1.5
 
 
 def repeat_limit(sampling):
@@ -278,6 +282,39 @@ def plan_following_score(plan, score, given):
         if key in SCORE_FIELDS and key not in given and str(written.get(key)) != str(value):
             followed = contract.replace_cot_field(followed, key, str(value))
     return None if followed == plan else followed
+
+
+# The voices every score declares between its tempo and its key.
+SCORE_VOICES = (
+    'V: Vocal clef=treble name="Vocal Melody" snm="Vocal"\nV: Ins clef=treble name="Ins Melody" snm="Inst."\n'
+)
+# Tokens to sample for the header lines the request leaves open, and how often to try.
+HEADER_TOKENS, HEADER_TRIES = 24, 4
+
+
+def score_opening(text, header):
+    """A score's first lines, with those in ``header`` (M, Q, K) as given and the others as written.
+
+    The model often writes the metre, tempo or key usual for the style, whatever the plan says,
+    and the notes follow the header. Returns the opening and whether it holds every given line;
+    while it does not, the model writes the next one.
+    """
+    written = {m[1]: m[0] for m in re.finditer(r"(?m)^([MLQ]):.*\n", text)}
+    left = set(header)
+    opening = "X:1\nT:\n"
+    for name in "MLQ":
+        if not left:
+            return opening, True
+        if name in header:
+            opening += f"{name}:{header[name]}\n"
+            left.remove(name)
+        elif name in written:
+            opening += written[name]
+        else:
+            return opening, False
+    if left:
+        opening += f"{SCORE_VOICES}K:{header['K']}\n"
+    return opening, True
 
 
 def completed_metadata(text, parse):
@@ -475,8 +512,27 @@ class LMStages:
         state["music_limit"] = contract.code_generation_budget(o.get("duration") or maximum)
         state["music_id_range"] = [self.first, self.last]
         if state.get("prefix") is None:
-            # An encoded upload: its music tokens did not come from this model's own prompt.
+            # An encoded upload or changed lyrics: the music tokens did not come from this prompt.
             state["prefix"] = self.encode(later_chat + state["plan"] + "\n\n")
+        section = state.get("section") or {}
+        if section.get("next_line") and section["tokens"] and "prefix" not in section:
+            # The model only goes on from music. To know what follows the new section, it reads that
+            # first: the kept music after the section, then the music before it, with the lyrics in
+            # the same order. The words of the section end the prompt, so it stops after them.
+            around = contract.lyrics_around_section(o["lyrics"], section["next_line"])
+            caption = (o.get("plan_caption") if o.get("plan_caption_prompt") else None) or o["caption"]
+            try:
+                text = contract.prepare_user_prompt(caption, around, strict=True)
+            except ValueError:
+                log.warning("the lyrics are too long to show the music after the section to the language model")
+            else:
+                length = contract.inferred_duration_seconds(contract.parse_cot_metadata(state["plan"]), units_per_second=1)
+                # With its planned length used up and all words sung, the model would end the song.
+                longer = max(length, min(round(length * SECTION_PLAN_LENGTH), contract.MAX_DURATION_SECONDS))
+                plan = contract.replace_cot_duration(state["plan"], longer, units_per_second=1)
+                chat = contract.build_chat_prompt(text + "\n\n# Reference\nnone\nuse_abc: false")
+                section["prefix"] = state["prefix"]
+                state["prefix"] = self.encode(chat + plan + "\n\n") + [self.first + token for token in section["tokens"]]
         target = state.get("retake_plan_duration")
         if target is not None and state["stage"] == "music":
             old_plan = state["plan"]
@@ -499,6 +555,7 @@ class LMStages:
         if "abc_cut" in state:
             # Keep original model IDs. An ABC boundary may fall inside a text token.
             cut = state.pop("abc_cut")
+            state.pop("score_opening", None)
             tokens = state["ids"]
             left, right = 0, len(tokens)
             while left < right:
@@ -530,6 +587,10 @@ class LMStages:
                     given[key] = contract.plan_language_text(value)
                     continue
                 given[key] = str(int(value) if isinstance(value, float) and value.is_integer() else value)
+        # The plan holds the beats per bar; the score's header takes the whole fraction.
+        metre = metre_fraction(o.get("timesignature"))
+        if metre:
+            given["timesignature"] = str(metre[0])
         if o.get("duration"):
             given["duration"] = format(min(o["duration"], maximum), ".15g")
         preview = {}
@@ -595,6 +656,15 @@ class LMStages:
                     "stage {}: sampling at most {} tokens from {} in the prefix", stage, limit, len(state["prefix"])
                 )
                 guard = None
+                if state.get("score_opening"):
+                    # The request's metre, tempo and key stand in the score as they do in the plan.
+                    opening, ready = score_opening(self.decode(state["ids"]), score_header(o))
+                    state["ids"] = self.encode(opening)
+                    state["score_opening"] = 0 if ready else state["score_opening"] - 1
+                    if state["score_opening"]:
+                        limit = len(state["ids"]) + HEADER_TOKENS
+                    emit("abc_prefix", text=opening)
+                    emit("checkpoint", state=state)
                 if stage == "music":
                     guard = RepeatGuard(
                         cancel,
@@ -604,6 +674,11 @@ class LMStages:
                         last=self.last,
                         emitted=len(state["ids"]),
                     )
+                    section = state.get("section")
+                    if section:
+                        # The kept music follows a new section, so its length is exact.
+                        wanted = section["start"] + section["frames"]
+                        limit = wanted - len(state["music_tokens"]) + len(state["ids"])
                 recoveries = state.get("repeat_recoveries", 0)
                 try:
                     reason, stop = self.sample(
@@ -612,7 +687,7 @@ class LMStages:
                             contract.cot_retry_seed(seed, state.get("attempt", 0))
                             if stage == "plan"
                             # A music stage started again after a stuck run samples anew.
-                            else seed + int(stage == "music") + recoveries
+                            else seed + int(stage == "music") + recoveries + state.get("section_retries", 0)
                         ),
                         limit=limit,
                         cancel=guard or cancel,
@@ -645,6 +720,8 @@ class LMStages:
                     continue
                 if guard is not None:
                     guard.flush(stage)
+                if state.get("score_opening"):
+                    continue
                 ended = perf_counter()
                 # Capture the LM's own clock. The coordinator may still be rendering audio
                 # when it reads this packet, especially when several songs share a worker.
@@ -762,6 +839,8 @@ class LMStages:
                     next_stage = "abc" if o["abc"] else "music"
                     suffix = "\n<abc>\n" if o["abc"] else "\n\n"
                     state.update(stage=next_stage, prefix=self.encode(later_chat + plan + suffix), ids=[])
+                    if o["abc"] and score_header(o):
+                        state["score_opening"] = HEADER_TRIES
                 elif stage == "abc":
                     score = self.decode(state["ids"])
                     if stop == "</abc>" and "</abc>" in score and not score.endswith("</abc>"):
@@ -805,6 +884,21 @@ class LMStages:
                 else:
                     if not state["music_tokens"]:
                         raise ValueError("The language model emitted no music tokens")
+                    if section:
+                        if len(state["music_tokens"]) < wanted:
+                            # The model ended the song inside the section: go back and sample anew.
+                            retries = state["section_retries"] = state.get("section_retries", 0) + 1
+                            if retries > SECTION_RETRIES:
+                                raise RuntimeError(
+                                    "The language model keeps ending the song inside this section. "
+                                    "Try another seed or a shorter section"
+                                )
+                            kept = max(section["start"], len(state["music_tokens"]) - 50 * retries)
+                            del state["ids"][contract.music_id_count(state["ids"], self.first, self.last, kept) :]
+                            del state["music_tokens"][kept:]
+                            emit("checkpoint", state=state)
+                            continue
+                        contract.finish_section_tokens(state)
                     break
                 emit("checkpoint", state=state)
         except Paused:

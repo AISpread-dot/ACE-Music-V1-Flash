@@ -2,7 +2,7 @@
 name: acemusic
 description: 通过 `acemusic` 命令行，根据文字描述和可选的歌词，使用 ACE Music V1 Flash 在本地生成完整歌曲（48 kHz 立体声，最长 10 分钟）。也可翻唱现有歌曲（保留旋律与和弦，改变风格与人声）、从指定位置重新生成歌曲、将歌曲分离为分轨（人声、鼓、贝斯等）、给歌曲换声或用录音克隆人声、为歌曲画封面，以及管理本地曲库（上传、列出、查看、导出、编辑）。当用户要求制作、创作、生成或翻唱歌曲或纯音乐，给歌曲换声、克隆人声，或管理 ACE Music 歌曲时使用。不适用于编辑现有音频文件（混音、裁剪、效果处理）、语音或文本转语音。
 metadata:
-  version: "0.4.0"
+  version: "0.4.1"
   repository: https://github.com/ACE-Music/ACE-Music-V1-Flash
 ---
 
@@ -41,7 +41,7 @@ acemusic run "warm indie folk, fingerpicked acoustic guitar, soft female vocal, 
 
 - 描述用于指定风格、乐器、情绪、人声和速度。歌词使用 `[Verse]`、`[Chorus]`、`[Bridge]` 等段落标签；生成纯音乐时不提供歌词。
 - `--duration` 设置目标时长，单位为秒。超过 600 的值按 600 处理。不指定时由模型决定。模型可能会比要求的时长稍早结束歌曲。
-- `-o` 指定文件及其格式（`.flac`、`.mp3`、`.wav`、AAC 用 `.m4a`、`.opus`）。不指定 `-o` 时，如果标准输出被重定向，音频本身会写入标准输出（`acemusic run "…" > song.flac`）；如果在终端中运行，文件会以歌曲标题命名。
+- `-o` 指定文件及其格式（`.flac`、`.mp3`、`.wav`、AAC 用 `.m4a`、`.opus`、Vorbis 用 `.ogg`）。不指定 `-o` 时，如果标准输出被重定向，音频本身会写入标准输出（`acemusic run "…" > song.flac`）；如果在终端中运行，文件会以歌曲标题命名。
 - 缺少灵感，或用户想要演示时：`acemusic examples` 可列出 200 条示例提示词（可用 `--language ja`、`--style jazz` 筛选），`acemusic run --example 042 -o demo.flac` 可使用其中一条；同时提供的描述或歌词会替换示例中的对应内容。
 - 用户想保留的提示词：用 `acemusic prompt save "description" --lyrics-file words.txt --name "…"` 保存（网页的提示词库也会显示），用 `acemusic examples --mine` 列出，用 `acemusic run --example m1a2b3c` 使用，用 `acemusic prompt rm m1a2b3c` 删除。
 - `--seed N` 设置采样随机种子。能否复现还取决于模型权重、后端、精度和并发情况；并发生成的一组歌曲不会复现各首单独生成时的 token 序列。`--abc` 会先生成乐谱（ABC 记谱法），再生成音乐。
@@ -51,6 +51,19 @@ acemusic run "warm indie folk, fingerpicked acoustic guitar, soft female vocal, 
 - 保存乐谱文件时，结果还会包含 `score_file` 和 `score_format`。将音频和乐谱这两个路径都提供给用户。歌曲没有乐谱时，不会添加乐谱相关字段。
 
 生成耗时取决于设备、精度、乐谱和渲染模式。估计等待时间时，请参考仓库后端指南中实测过的配置。
+
+<a id="make-a-song-online"></a>
+
+## 在线生成歌曲
+
+没有合适的 GPU，或者想用 ACE Music V1 和 V1.1 Preview 时，服务可以使用 ACE Music API。**每首歌都要用户付费**，所以切换之前、一次做多首之前都要先问用户。不要靠重新下单来重试：`acemusic resume ID` 会取回已经下单的歌。停止的歌仍然计费。
+
+```sh
+acemusic service stop
+acemusic service start --model acemusic-api --api-model acemusic1.1-preview
+```
+
+Key 由用户在 **设置** › **Provider** 填写，或设置 `ACE_API_KEY`；不要在对话里索要。之后照上文使用 `acemusic run`，限制如下：长度 30 到 360 秒；速度、调性和拍号写进描述；只有 `acemusic1.1-preview` 支持 `--score` 和 `--cover`；不支持规划、重新生成、LoRA 和种子。
 
 <a id="cover-a-song"></a>
 

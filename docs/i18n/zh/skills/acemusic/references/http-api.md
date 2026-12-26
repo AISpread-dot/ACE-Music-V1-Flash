@@ -79,7 +79,7 @@
 | `score_octaves` | −2 到 2：跟随 `score` 之前，先把其中的人声旋律移动若干个八度 |
 | `score_semitones` | −12 到 12：跟随 `score` 之前，先把整份乐谱移到另一个调 |
 | `reference_id` | 仅 ACE-Step 1.5，曲库里已完成且有音频的歌曲完整 ID |
-| `bpm`, `keyscale`, `timesignature` | 替换构思中的对应值（`keyscale` 如 `B♭ major`，`timesignature` 为每小节的拍数） |
+| `bpm`, `keyscale`, `timesignature` | 替换构思中的对应值（`keyscale` 如 `B♭ major`，`timesignature` 如 `3/4`，或每小节的拍数），模型写的乐谱头也用同样的值 |
 | `language` | 构思中的演唱语言，一个语言代码，如 `en` |
 | `plan_caption` | 替换构思中的描述（最多 2048 个字符）；音乐 token 和 DiT 都会按它生成。占位符（`N/A`）和模型标记会被拒绝。 |
 | `plan_caption_prompt` | `true`：构思之后的阶段读取 `plan_caption`，不再读取 `caption`。需要同时提供 `plan_caption`；描述、歌词和标题合计不得超过 4096 个字符。默认为 `false`。 |
@@ -94,7 +94,7 @@
 | 请求 | 响应 |
 | --- | --- |
 | `GET /api/sessions/{id}` | `{"id", "status", "options", "song": {"title", "rating", "workspace", "cover"}}` |
-| `GET /api/sessions/{id}/flac`, `/mp3`, `/wav`, `/m4a`, `/opus` | 音频文件：响度统一为 −16 LUFS，48 kHz 立体声。除 Mac 外，`/m4a`（AAC）需要 FFmpeg |
+| `GET /api/sessions/{id}/flac`, `/mp3`, `/wav`, `/m4a`, `/opus`, `/ogg` | 音频文件：响度统一为 −16 LUFS，48 kHz 立体声。除 Mac 外，`/m4a`（AAC）需要 FFmpeg |
 | `GET /api/export/formats` | `formats`：`id`、`media`、`available`；格式不可用时还有原因 `reason` |
 | `GET /api/sessions/{id}/pcm?start=S&end=E` | 从 S 到 E 的原始采样数据（最多 32 s），float32 小端格式，立体声交错排列 |
 | `POST /api/sessions/{id}/pause`, `/stop`, `/resume` `{}` | 歌曲的新状态 |
@@ -180,7 +180,7 @@
 | `POST /api/sessions/{id}/stems` `{"model": ID}` | 开始分离并返回运行中的状态；只安装了一个模型时可省略 `model`。轮询 GET，直到 `status` 不再是 `running` |
 | `POST /api/sessions/{id}/stems/cancel` `{}` | 有分离或轨任务正在运行时返回 `{"cancelled": true}` |
 | `GET /api/sessions/{id}/stems/{name}.opus` | 单条轨，48 kHz 立体声 Opus，按 `scale` 保存 |
-| `GET /api/sessions/{id}/stems/{name}/audio.{format}` | 按歌曲的电平返回单条轨，格式为 `flac`、`mp3`、`wav`、`m4a` 或 `opus` |
+| `GET /api/sessions/{id}/stems/{name}/audio.{format}` | 按歌曲的电平返回单条轨，格式为 `flac`、`mp3`、`wav`、`m4a`、`opus` 或 `ogg` |
 | `POST /api/sessions/{id}/stems/{name}/notes` `{"model": ID}` | 用 `tools.midi` 中的模型把该轨（`mix`：整首歌）识别为 MIDI。轮询 GET，直到 `job.status` 不再是 `running` |
 | `GET /api/sessions/{id}/stems/{name}/notes` | `model`、`family`、`license`、`seconds`、`parts`（`name`、`program`、`drums`，以及 `notes`，格式为 `[start, end, pitch, velocity]`，单位为秒） |
 | `GET /api/sessions/{id}/stems/{name}/notes.mid` | 识别结果的 MIDI 文件 |

@@ -10,12 +10,20 @@ ACE Music V1 Flash 的主要变更。版本号遵循[语义化版本](https://se
 
 ## 未发布
 
-- 上传的歌曲可以续写和重新渲染。可选的音频编码器（`acemusic setup --audio-encoder`）通过 `acemusic encode` 或 **编码这首歌** 把上传的歌曲转换成潜变量和音乐 token。`acemusic rerender` 用已有 token 重新生成歌曲的音频。编码器支持 PyTorch 和 MLX。见 [翻唱](COVER.md)。
+## 0.4.1
+
+- **在线使用 ACE Music V1 和 V1.1 Preview。** [ACE Music API](APP.md#songs-made-online) 用你自己的 API Key 运行这两个模型，电脑上不需要模型，也不需要显卡。在 **设置** › **Provider** 填写 Key，再从模型菜单选择模型。歌曲边生成边播放，和其他歌一样存进曲库。Spin 也能用，而且会控制花费。命令行用 `acemusic service start --model acemusic-api`。电脑上没有模型时，页面和安装向导会直接引导到这里；通过 `acemusic mcp` 连接的助手会先征得同意再下单。每首歌都计入你的 Key。
+- 下载和 `acemusic export` 可以把一首歌或一条分轨存成 Ogg Vorbis（`.ogg`）。和 FLAC、MP3、WAV、M4A、Opus 一样，是 48 kHz 立体声。
+- 上传的歌曲可以续写和重新渲染。可选的音频编码器（`acemusic setup --audio-encoder`）通过 `acemusic encode` 或在页面上第一次编辑时把上传的歌曲转换成潜变量和音乐 token。`acemusic rerender` 用已有 token 重新生成歌曲的音频。编码器支持 PyTorch 和 MLX。见 [翻唱](COVER.md)。
+- 可以替换已完成歌曲中的一段，也可同时换歌词；还可以插入音乐或剪掉一段。使用 `acemusic replace` 或在 **编辑这首歌** 的波形上选择片段。接缝以外的音频保持原样。`acemusic rerender --strength` 和 **变化强度** 设置重新渲染与原曲的差异程度，`retake` 可使用新歌词。仅支持 PyTorch 和 MLX 音频后端。见 [命令行指南](CLI.md)。
 - Hissyfilter 是音频解码器之后的可选滤波器，默认关闭，适用于任何 Flash 歌曲。用 `acemusic setup --audio-encoder` 安装，再使用 DiT 设置旁的开关或 `--hissyfilter`。仅支持 PyTorch 和 MLX 音频后端。见 [翻唱](COVER.md)。
+- ACE-Step、YuE2 和 audio.cpp 会拒绝 `--hissyfilter`。这个滤波器只在 Flash 的音频解码器之后运行。
 - ACE-Step 1.5 生成的歌曲不再那么容易卡住、反复重复同一个声音或同一小段。与 ACE-Step 1.5 原版一样，语言模型现在会先写出完整规划，再生成音乐：自己写的描述、速度、调性、拍号、语言和时长。你填写的值会保留。不用流式生成时，如果歌曲仍然卡住，会退回到更早的位置重写，必要时从头重写。音乐码的采样也与原版的实际行为一致，不再用 top-p 截断；很多歌正是因为这个截断才卡住的。
 - ACE-Step 1.5 支持不思考直接生成：在页面上关闭「思考」，或使用 `--no-think`、`"think": false`。此时语言模型只写规划，由 DiT 直接生成整首歌。
 - ACE-Step 1.5 流式生成的歌会按顺序唱歌词了。以前每个窗口只给 DiT 当前这一段的音乐码，却带着整首歌词，后面的词会被提前唱出来。现在每个窗口都作为整首歌的一部分来生成。
 - 在使用 4-bit 权重的 Mac 上（4B 语言模型，内存小于 24 GB），ACE-Step 1.5 重新会按描述和歌词生成：语言模型的前六层保持 8-bit，多占 0.3 GB 内存。
+- 带乐谱生成时，Flash 会遵守你填写的拍号、速度和调性：它们现在同时写进构思和乐谱头。以前只写进构思，乐谱仍可能用该风格常见的拍号、速度或调性。
+- 其他修复：把导出的 `.opus` 文件拖进页面时，会当作音频上传。桌面应用保存 M4A、Opus 和 Ogg 时，和其他格式一样先问保存位置再生成文件。试听剪辑处的原曲时，跟随播放器的音量和静音。生成参数无法导出的版本，导出按钮会停用并说明原因。Studio 为长歌划分段落时，占用的内存大幅减少。
 
 ## 0.4.0
 

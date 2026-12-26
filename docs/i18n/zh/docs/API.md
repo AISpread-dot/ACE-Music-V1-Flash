@@ -235,7 +235,7 @@ curl -s -X POST $ACE/api/sessions -d '{
 | `reference_id` | 文本 | 仅 ACE-Step 1.5 使用。填入曲库中一首已完成且有音频的歌曲的完整 ID，直接根据录音翻唱。不要同时使用 `score` 和 `abc`。 |
 | `score_octaves` | -2 到 2 | 先把 `score` 的人声声部整体移动若干个八度，再按它生成，用于换一种嗓音翻唱：`1` 让女声唱男声的歌，`-1` 反过来。歌曲保存的是移动后的乐谱。 |
 | `score_semitones` | -12 到 12 | 先把整份 `score` 移调若干个半音再按它生成：调号、所有音符和和弦名一起移动。女声唱男声的歌，常见的是升四度或五度（5 或 7）。 |
-| `bpm`, `keyscale`, `timesignature` | 数值、文本、数值 | 覆盖构思中的速度、调性（`"B♭ major"`）和每小节拍数 |
+| `bpm`, `keyscale`, `timesignature` | 数值、文本、文本或数值 | 覆盖构思中的速度、调性（`"B♭ major"`）和拍号（`"3/4"`，或每小节拍数；只写 `6` 表示 6/8）。模型写的乐谱以同样的值开头 |
 | `language` | 文本 | 演唱语言，用一个代码表示，例如 `en` 或 `ko`，会写入构思 |
 | `plan_caption` | 文本 | 用来替换模型在构思中所写描述的文本，最多 2048 个字符。音乐 token 和 DiT 都按它生成；此时 `metadata.condition.caption_source` 为 `given`。`N/A` 等占位内容和 `</think>` 等模型标记会被拒绝。 |
 | `plan_caption_prompt` | 布尔值 | `true`：构思完成后，乐谱和音乐阶段也读取 `plan_caption`，不再读取 `caption`。需要同时提供 `plan_caption`；描述、歌词及其标题合计不得超过 4096 个字符。默认为 `false`。 |
@@ -323,7 +323,7 @@ curl -s -X POST $ACE/api/sessions -d '{
 
 ## 获取音频
 
-### `GET /api/sessions/{id}/flac`, `/mp3`, `/wav`, `/m4a`, `/opus`
+### `GET /api/sessions/{id}/flac`, `/mp3`, `/wav`, `/m4a`, `/opus`, `/ogg`
 
 以文件形式获取歌曲：48 kHz 立体声，响度统一到 −16 LUFS。适用于已完成、已暂停或已停止的歌曲；后两种情况返回已生成的部分。歌曲尚无音频时，返回状态码 400。`/m4a` 为 AAC 格式，除 Mac 外需要 FFmpeg。
 
@@ -333,7 +333,7 @@ curl -s $ACE/api/sessions/$ID/mp3 -o song.mp3
 
 ### `GET /api/export/formats`
 
-返回这台电脑支持的下载格式：`formats` 是一个列表，每项包含 `id`（`flac`、`mp3`、`wav`、`m4a`、`opus`）、`media`（内容类型）、`available` 和 `reason`；`available` 为 `false` 时，`reason` 说明缺少什么，否则为 `null`。
+返回这台电脑支持的下载格式：`formats` 是一个列表，每项包含 `id`（`flac`、`mp3`、`wav`、`m4a`、`opus`、`ogg`）、`media`（内容类型）、`available` 和 `reason`；`available` 为 `false` 时，`reason` 说明缺少什么，否则为 `null`。
 
 <a id="post-apiarchives-and-get-apiarchivesname"></a>
 
@@ -486,7 +486,7 @@ curl -s -X POST $ACE/api/sessions -d "$(jq -n --arg abc "$ABC" \
 | 请求 | 作用 |
 | --- | --- |
 | `GET …/stems/{name}.opus` | 保存的轨，按 `scale` 保存的 Opus |
-| `GET …/stems/{name}/audio.{format}` | 按歌曲的电平、以下载格式返回该轨：`flac`、`mp3`、`wav`、`m4a`（AAC）或 `opus` |
+| `GET …/stems/{name}/audio.{format}` | 按歌曲的电平、以下载格式返回该轨：`flac`、`mp3`、`wav`、`m4a`（AAC）、`opus` 或 `ogg`（Vorbis） |
 | `POST …/stems/{name}/notes` `{"model": "rosvot"}` | 用 `tools.midi` 中的 audio.cpp 模型把该轨识别为 MIDI。`{name}` 为 `mix` 时识别整首歌。返回运行中的状态；轮询 GET，直到 `job.status` 改变 |
 | `GET …/stems/{name}/notes` | 保存的识别结果：`model`、`family`、`license`、`seconds`、`parts`（`name`、`program`、`drums`，以及 `notes`，格式为 `[start, end, MIDI pitch, velocity]`，时间单位为秒） |
 | `GET …/stems/{name}/notes.mid` | 同一识别结果，标准 MIDI 文件 |
@@ -615,7 +615,7 @@ curl -s -X POST $ACE/api/library/upload -H 'X-Filename: original.flac' --data-bi
 
 向 `POST` 发送 `{"models": DIR, "audio": DIR}`，会保存文件夹设置，并重启服务以使用这些文件夹；响应状态码为 202，内容为 `{"restarting": true}`。服务会按所选模型检查必需文件。正在生成歌曲时，此请求会被拒绝。
 
-切换时保留当前目录和已保存的参数。`launch.model` 可选 `flash`、`yue2`、`ace-step-1.5` 或 `ace-step-1.0`。1.5 从已安装列表选一组，依次填入 `step_lm`、`step_dit` 和 `step_vae`。
+切换时保留当前目录和已保存的参数。`launch.model` 可选 `flash`、`yue2`、`ace-step-1.5` 或 `ace-step-1.0`。使用 [ACE Music API](APP.md#songs-made-online) 时填 `acemusic-api`，`launch.api_model` 为 `acemusic1.0` 或 `acemusic1.1-preview`，需要先填写 API Key。1.5 从已安装列表选一组，依次填入 `step_lm`、`step_dit` 和 `step_vae`。
 
 同一请求还可通过可选的 `launch` 对象保存模型运行方式：`{"mode": "auto"}` 使用针对 GPU 自动选择的配置；也可使用 `{"mode": "manual", …}`，并指定 `precision`、`staged`、`low_vram`、`split_vocab`、`decoder_half` 中的任意字段。
 

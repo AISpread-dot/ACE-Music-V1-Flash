@@ -2,7 +2,7 @@
 name: acemusic
 description: ACE Music V1 Flash와 `acemusic` 명령줄을 사용하여 로컬 컴퓨터에서 텍스트 설명과 선택 사항인 가사로 완성된 곡(48 kHz 스테레오, 최대 10분)을 생성합니다. 기존 곡의 커버 제작(멜로디와 코드는 유지하고 스타일과 보컬 변경), 특정 지점부터 곡 다시 생성, 곡을 스템(보컬, 드럼, 베이스 등)으로 분리, 가수의 목소리를 바꾸거나 녹음에서 목소리 복제, 곡의 커버 아트 그리기, 로컬 곡 라이브러리 관리(업로드, 목록 조회, 상세 조회, 내보내기, 편집)도 지원합니다. 사용자가 노래나 연주곡을 만들거나 작곡, 생성, 커버해 달라고 요청하거나, 곡의 목소리를 바꾸거나 복제해 달라고 요청하거나 ACE Music 곡을 관리하려고 할 때 사용합니다. 기존 오디오 파일 편집(믹싱, 자르기, 효과), 음성 또는 텍스트 음성 변환에는 사용하지 않습니다.
 metadata:
-  version: "0.4.0"
+  version: "0.4.1"
   repository: https://github.com/ACE-Music/ACE-Music-V1-Flash
 ---
 
@@ -41,7 +41,7 @@ acemusic run "warm indie folk, fingerpicked acoustic guitar, soft female vocal, 
 
 - 설명에는 스타일, 악기, 분위기, 보컬, 템포를 적습니다. 가사에는 `[Verse]`, `[Chorus]`, `[Bridge]` 같은 구간 태그를 사용합니다. 연주곡을 만들려면 가사를 생략합니다.
 - `--duration`은 목표 길이를 초 단위로 설정합니다. 600을 넘는 값은 600으로 적용됩니다. 생략하면 모델이 길이를 정합니다. 곡이 요청한 길이보다 조금 일찍 끝날 수 있습니다.
-- `-o`는 출력 파일과 형식(`.flac`, `.mp3`, `.wav`, AAC용 `.m4a`, `.opus`)을 지정합니다. `-o` 없이 표준 출력을 리디렉션하면 오디오 자체가 출력됩니다(`acemusic run "…" > song.flac`). 터미널에서 실행하면 곡 제목으로 파일 이름을 정합니다.
+- `-o`는 출력 파일과 형식(`.flac`, `.mp3`, `.wav`, AAC용 `.m4a`, `.opus`, Vorbis용 `.ogg`)을 지정합니다. `-o` 없이 표준 출력을 리디렉션하면 오디오 자체가 출력됩니다(`acemusic run "…" > song.flac`). 터미널에서 실행하면 곡 제목으로 파일 이름을 정합니다.
 - 아이디어가 필요하거나 사용자가 데모를 원하는 경우에는 `acemusic examples`로 200개의 예시 프롬프트를 확인합니다(`--language ja`, `--style jazz`). `acemusic run --example 042 -o demo.flac`로 예시 하나를 사용할 수 있습니다. 설명이나 가사를 함께 지정하면 예시의 해당 내용이 대체됩니다.
 - 사용자가 보관할 프롬프트는 `acemusic prompt save "description" --lyrics-file words.txt --name "…"`로 저장합니다. 저장한 프롬프트는 웹 페이지의 프롬프트 라이브러리에도 표시됩니다. `acemusic examples --mine`으로 목록을 확인하고, `acemusic run --example m1a2b3c`로 사용하고, `acemusic prompt rm m1a2b3c`로 삭제합니다.
 - `--seed N`은 샘플링 시드를 설정합니다. 재현성은 모델 가중치, 백엔드, 정밀도, 동시 생성 설정에도 영향을 받습니다. 여러 곡을 함께 생성하면 각 곡을 단독으로 생성했을 때의 토큰 시퀀스가 재현되지 않습니다. `--abc`는 음악을 생성하기 전에 ABC 표기법으로 악보를 작성합니다.
@@ -51,6 +51,19 @@ acemusic run "warm indie folk, fingerpicked acoustic guitar, soft female vocal, 
 - 악보 파일을 저장하면 결과에 `score_file`과 `score_format`도 포함됩니다. 사용자에게 오디오와 악보 경로를 모두 제공합니다. 곡에 악보가 없으면 악보 관련 필드는 추가되지 않습니다.
 
 생성 시간은 기기, 정밀도, 악보, 렌더링 모드에 따라 달라집니다. 대기 시간을 예상할 때는 저장소의 백엔드 가이드에 있는 실측 구성을 기준으로 삼습니다.
+
+<a id="make-a-song-online"></a>
+
+## 온라인에서 노래 만들기
+
+적합한 GPU가 없거나 ACE Music V1과 V1.1 Preview를 쓰려면 서비스에서 ACE Music API를 사용할 수 있습니다. **노래마다 사용자에게 요금이 청구되므로** 전환하기 전과 여러 곡을 만들기 전에 먼저 물어보세요. 다시 시도하려고 주문을 반복하지 마세요. 이미 주문한 노래는 `acemusic resume ID`로 받아 옵니다. 정지한 노래도 청구됩니다.
+
+```sh
+acemusic service stop
+acemusic service start --model acemusic-api --api-model acemusic1.1-preview
+```
+
+키는 사용자가 **설정** › **제공업체**에서 입력하거나 `ACE_API_KEY`로 설정합니다. 대화에서 키를 묻지 마세요. 그다음 위와 같이 `acemusic run`을 쓰며 제한은 다음과 같습니다. 길이는 30~360초, 템포·조성·박자는 설명에 적기, `--score`와 `--cover`는 `acemusic1.1-preview`만 지원, 계획·다시 만들기·LoRA·시드는 미지원.
 
 <a id="cover-a-song"></a>
 

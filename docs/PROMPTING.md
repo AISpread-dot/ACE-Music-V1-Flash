@@ -119,14 +119,14 @@ The amount of lyrics and the number of sections drive the length of the song whe
 
 ## Settings that override the text
 
-Words in the description are suggestions to the plan. These settings write the value into the plan directly, so everything after it follows:
+Words in the description are suggestions to the plan. These settings write the value into the plan directly, and the tempo, key and metre into the header of the score as well, so everything after it follows:
 
 | What | Command line | HTTP API / web page |
 | --- | --- | --- |
 | Length | `--duration 180` (seconds, up to 600) | `duration`, `max_duration` |
 | Tempo | | `bpm` |
 | Key | | `keyscale`, spelled `"B♭ major"` or `"F# minor"` |
-| Metre | | `timesignature`, the beats per bar (`3`, `4`, `6`) |
+| Metre | | `timesignature`: `3/4`, `6/8`, or the beats per bar alone (`3`, `4`, `6`) |
 | Score first | `--abc` | `abc: true` |
 | Follow a score | `--score song.abc` | `score` |
 | Seed | `--seed 42` | `seed` |
@@ -143,6 +143,7 @@ The web page has fields for all of these under its options. [API](API.md) lists 
 
 - **Cover** (`--cover song.mp3`): the original's melody and chords are kept through its score, and everything else comes from your description. Describe the new style, voice and instruments only; the cover takes the original's length, and its lyrics when you give none. See [Covers](COVER.md).
 - **Retake** (`acemusic retake ID --at 30`): keeps the song up to that point and writes the rest again with a new seed. Use it when a song starts well and goes wrong later.
+- **Replace** (`acemusic replace ID --from 28.5 --to 33`): writes only that part again. Use it for one bad line or a weak bridge; `--lyrics-file` changes the words. See [the CLI guide](CLI.md).
 
 ## Checklist
 

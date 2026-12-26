@@ -227,7 +227,7 @@ curl -s -X POST $ACE/api/sessions -d '{
 | `reference_id` | text | ACE-Step 1.5 only. The full ID of a finished library song with audio, to cover it directly from the recording. Leave out `score` and `abc`. |
 | `score_octaves` | -2 to 2 | Move the vocal line of `score` by whole octaves before following it, for a cover sung by another voice: `1` lets a woman sing a man's song, `-1` the reverse. The moved score is what the song keeps. |
 | `score_semitones` | -12 to 12 | Move the whole of `score` to another key by semitones before following it: the key, every note and the chord names. A man's song is often sung by a woman a fourth or fifth higher (5 or 7). |
-| `bpm`, `keyscale`, `timesignature` | number, text, number | Replace the plan's tempo, key (`"B♭ major"`) and beats per bar |
+| `bpm`, `keyscale`, `timesignature` | number, text, text or number | Replace the plan's tempo, key (`"B♭ major"`) and metre (`"3/4"`, or the beats per bar; `6` alone is 6/8). A score the model writes opens with the same values |
 | `language` | text | The vocal language as one code such as `en` or `ko`, written into the plan |
 | `plan_caption` | text | A description that replaces the one the model writes in its plan, up to 2048 characters. The music tokens and the DiT follow it; `metadata.condition.caption_source` is then `given`. Placeholders such as `N/A` and model markers such as `</think>` are refused. |
 | `plan_caption_prompt` | boolean | `true`: after the plan, the score and music stages also read `plan_caption` in place of `caption`. Needs `plan_caption`; the description, lyrics and their headings must fit 4096 characters. Default `false`. |
@@ -363,9 +363,10 @@ Starts a new song that keeps the beginning of this one and writes the rest again
 | --- | --- |
 | `{"seconds": 30, "seed": 43}` | The first 30 seconds of audio. The cut is rounded down to a whole music token, 80 ms. |
 | `{"abc_prefix": "X:1\n…", "seed": 43}` | The given opening bars of the score |
-| `{"rerender": true, "seed": 43}` | The music tokens; all of the audio is made again. The song must be complete. |
+| `{"rerender": true, "seed": 43}` | The music tokens; all of the audio is made again. The song must be complete. `strength` (above 0, up to 1) below 1 starts from the song's own latent; lower stays closer to it. |
+| `{"seconds": 30, "until": 45, "seed": 43}` | Everything outside 30 to 45 seconds. `length` sets the seconds of new music: without it the part keeps its length, 0 cuts it out, and with `until` equal to `seconds` the music is inserted. `next_line` is the number, from 1, of the line of the lyrics sung right after the part, which lets the model read what follows; the default is the line after the changed words, or 0, which turns it off, when they begin a verse. The song must be complete. Times are rounded to 80 ms, and up to 0.64 seconds next to each join is rendered again. |
 
-The reply is the new song's object. Its `fork` event names the source and the real cut. `hissyfilter` changes the filter's strength for the new song; without it the source's setting stays.
+The reply is the new song's object. Its `fork` event names the source and the real cut. `lyrics` and `caption` replace the song's text for whatever is made again, except with `abc_prefix`; the new song then has no score. `until` and `strength` need the PyTorch or MLX audio backend. `hissyfilter` changes the filter's strength for the new song; without it the source's setting stays.
 
 An uploaded song needs a description and one `encode` first.
 
@@ -583,7 +584,7 @@ Checks the active models directory locally. Returns availability flags for `flas
 
 `POST` with `{"models": DIR, "audio": DIR}` saves the folders and restarts the service on them; the reply is status 202 with `{"restarting": true}`. The service checks the files required by the selected model. It is refused while a song is being generated.
 
-To switch models, keep the current folders and saved tuning. Set `launch.model` to `flash`, `yue2`, `ace-step-1.5` or `ace-step-1.0`. For 1.5 copy one installed combination into `step_lm`, `step_dit` and `step_vae` in that order.
+To switch models, keep the current folders and saved tuning. Set `launch.model` to `flash`, `yue2`, `ace-step-1.5` or `ace-step-1.0`. For the [ACE Music API](APP.md#songs-made-online) set `acemusic-api`, with `launch.api_model` as `acemusic1.0` or `acemusic1.1-preview`; it needs an API key first. For 1.5 copy one installed combination into `step_lm`, `step_dit` and `step_vae` in that order.
 
 An optional `launch` object in the same request saves how the models run: `{"mode": "auto"}` for the configuration chosen for the GPU, or `{"mode": "manual", …}` with any of `precision`, `staged`, `low_vram`, `split_vocab`, `decoder_half`.
 

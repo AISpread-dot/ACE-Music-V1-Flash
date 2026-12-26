@@ -1,11 +1,12 @@
 import {renderTimeline} from "/stage-timeline.js";
 import {AudioPlayer, clock, playbackContext, startsPlayback} from "/player.js";
 import {TakeAudition} from "/compare.js";
+import {RegionPicker, snap, lineAfterEdit, sungLines} from "/editor.js";
 import {Score, inspectABC} from "/score.js";
 import {Studio} from "/studio.js";
 import {Spin} from "/spin.js";
 import {SpinView} from "/spin-view.js";
-import {applyStatic, language, languageNames, languages, serverText, setLanguage, t} from "/i18n.js";
+import {applyStatic, language, languageNames, languages, serverText, setLanguage, t, unloaded} from "/i18n.js";
 import {savePrompt, setupPrompts} from "/prompts.js";
 import {setupProfile} from "/profile.js";
 import {Assistants} from "/assistants.js";
@@ -130,6 +131,7 @@ let fault="";
 function error(message,retry) {
   const failed=Boolean(message)&&message===fault;
   fault="";
+  if(message && unloaded(message)) serviceLost();      // which takes this back when the service answers
   $("notice").textContent = message&&!failed ? serverText(message) : "";
   if(failed) showProblem(serverText(message),retry);
 }
@@ -239,23 +241,14 @@ function modelScore() {
 const needsEncoding=version=>Boolean(version?.options?.upload&&!version.song?.encoded);
 // Songs whose encoder is running, by ID: the user can open another song meanwhile.
 const encoding=new Set();
-function showEncoding() {
-  const raw=needsEncoding(active);
-  document.querySelector("#retake-panel .retake").hidden=raw;
-  $("encode-row").hidden=!raw;
-  const running=encoding.has(active?.id);
-  $("encode-song").disabled=!modelReady||running;
-  $("encode-song").textContent=t(running?"retake.encoding":"retake.encode");
-  $("rerender").disabled=wholeSongModel()||!modelReady||active?.status!=="complete";
-}
 function showScoreActions() {
   const whole=wholeSongModel();
-  const recordedWhole=["ace-step-1.5","yue2","ace-step-1.0","audiocpp"].includes(active?.options?.model);
+  const recordedWhole=["ace-step-1.5","yue2","ace-step-1.0","audiocpp","acemusic-api"].includes(active?.options?.model);
   // A Flash retake needs a Flash latent even after changing the active service.
-  $("retake-panel").hidden=whole||recordedWhole||planOnly(active);
-  showEncoding();
+  $("retake-panel").hidden=!active||whole||recordedWhole||planOnly(active);
+  showSection();
   const nonMusic=["tts","sfx"].includes(active?.options?.audio_kind);
-  $("song-score").hidden=nonMusic||planOnly(active)||["audiocpp","ace-step-1.0"].includes(lastInfo?.model);
+  $("song-score").hidden=nonMusic||planOnly(active)||!coverable();
   $("song-score").title=t(whole?"reference.label":"song.make_cover.title");
   $("score-panel").hidden=nonMusic||planOnly(active)||(whole&&!modelScore());
   const own=active&&active.status==="complete"&&rawABC&&!score.edited;
@@ -266,10 +259,107 @@ function showScoreActions() {
   $("song-studio").hidden=$("song-visuals").hidden=$("song-spin").hidden=nonMusic||planOnly(active);
   if(previewTask==="visuals") visualsTab?.show();
   $("song-studio").disabled=$("song-visuals").disabled=!active||!["complete","stopped"].includes(active.status);
-  $("song-spin").disabled=active?.status!=="complete"||!modelReady||wholeSongModel();
-  $("song-reference").hidden=planOnly(active)||lastInfo?.model==="ace-step-1.0";
+  $("song-spin").disabled=active?.status!=="complete"||!spinReady();
+  $("song-reference").hidden=planOnly(active)||!coverable();
   $("song-reference").disabled=!active||active.status!=="complete";
   showGenerate();
+}
+// What the edit panel does: one mode at a time, each with only the controls it needs.
+const editMode=()=>document.querySelector('#edit-mode input:checked').value;
+const editPoint=()=>["continue","insert"].includes(editMode());
+// The length slider follows a selected part until it is moved.
+let ownLength=false;
+let playUntil=0;
+const editor=new RegionPicker($("edit-wave"),{
+  onSelect({start,end}) {
+    // The first steps of a song cannot be replaced; only its continuation from 0 can.
+    $("cut").value=(editMode()==="rewrite"?Math.max(start,.08):start).toFixed(2);
+    $("retake-until").value=end.toFixed(2);
+    showSection();
+  },
+  onPoint(at) { at=snap(at,compareDuration()); $("cut").value=at.toFixed(2); player.seek(at); showSection(); },
+  onSeek(at) { player.seek(at); },
+});
+function listenEnd() {
+  return editPoint()?Math.min(Number($("cut").value)+4,compareDuration()):Number($("retake-until").value);
+}
+function drawEditor() {
+  if(playUntil&&player.position>=playUntil) { playUntil=0; player.pause(); }
+  const icon=playUntil&&player.requested?"pause":"play";
+  if($("edit-listen").dataset.icon!==icon) {
+    $("edit-listen").dataset.icon=icon;
+    $("edit-listen").innerHTML=ICON[icon];
+    labelGlyph($("edit-listen"),icon==="pause"?"edit.pause":"edit.listen");
+  }
+  editor.show({peaks:player.peaks,duration:player.frontier>0?player.duration:0,position:player.position});
+}
+function showSection() {
+  // A changed selection plays to its new end, or from its start if it was paused.
+  if(playUntil) playUntil=player.requested?listenEnd():0;
+  const mode=editMode(), point=editPoint(), region=mode==="rewrite"||mode==="cut";
+  const from=Number($("cut").value), until=Number($("retake-until").value)||0, picked=until>from;
+  const running=encoding.has(active?.id), finished=active?.status==="complete";
+  const able=!wholeSongModel()&&modelReady&&!running, cpp=lastInfo?.audio_backend==="cpp";
+  for(const [id,modes] of Object.entries({
+    "edit-length":["rewrite","insert"],"edit-lyrics":["rewrite","continue","insert"],"variation":["vary"],"edit-next":["rewrite","insert"],
+    "replace-section":["rewrite","insert","cut"],"retake":["continue"],"rerender":["vary"],
+    "cut-row":["rewrite","continue","insert","cut"],"until-row":["rewrite","cut"],"duration-row":["continue"],
+  })) $(id).hidden=!modes.includes(mode);
+  if(mode==="rewrite"&&!picked) $("edit-length").hidden=true;
+  // An insertion needs a length; a rewritten part keeps its own unless the options change it.
+  if(mode==="insert") $("edit-lyrics").before($("edit-length"));
+  else $("edit-next").before($("edit-length"));
+  if(cpp) $("variation").hidden=true;
+  showNextLine();
+  const length=$("retake-length");
+  length.max=Math.max(60,Math.ceil(until-from));
+  if(!ownLength) length.value=mode==="rewrite"&&picked?Math.round(until-from):8;
+  $("edit-length-value").textContent=t("edit.seconds",{n:mode==="rewrite"&&!ownLength&&picked?(until-from).toFixed(1):length.value});
+  // The line under the waveform says what to do until something is chosen, then what is chosen.
+  const chosen=region?picked:point&&from>0;
+  const blocked=!finished&&mode!=="continue"?"edit.unfinished":cpp&&mode!=="continue"&&mode!=="vary"?"edit.cpp":"";
+  $("edit-hint").textContent=t(blocked||`edit.hint.${mode}`);
+  $("edit-hint").hidden=chosen&&!blocked;
+  $("edit-wave").hidden=mode==="vary";
+  $("replace-section").textContent=t(`edit.${mode}`);
+  $("replace-section").disabled=!able||!finished||cpp||(region?!picked:!from);
+  $("retake").disabled=!able||!(player.frontier>0);
+  $("rerender").disabled=!able||!finished;
+  $("variation-value").textContent=`${$("variation-strength").value}%`;
+  $("edit-span").textContent=!chosen?"":region?`${clock(from)}–${clock(until)} · ${t("edit.seconds",{n:(until-from).toFixed(1)})}`:clock(from);
+  $("edit-span").hidden=$("edit-listen").hidden=!chosen;
+  player.cut=mode==="vary"?0:from;
+  player.until=region?until:0;
+  player.draw();
+  editor.show({mode,start:from,end:region?until:0});
+}
+document.querySelectorAll("#edit-mode input").forEach((input)=>input.onchange=()=>{
+  // A point starts at the playhead; a part that was selected stays selected.
+  if(editPoint()&&!Number($("cut").value)) $("cut").value=snap(player.position,player.frontier).toFixed(2);
+  ownLength=false;
+  showSection();
+});
+// While the selection plays, the button pauses it; the next press goes on from there.
+$("edit-listen").onclick=()=>{
+  if(playUntil&&player.requested) { player.pause(); return; }
+  if(playUntil&&player.position<playUntil) { player.setPlaying(true).catch((e)=>error(e.message)); return; }
+  const from=Number($("cut").value);
+  // Before a point, what leads up to it; a part from its start to its end.
+  player.seek(editPoint()?Math.max(0,from-4):from);
+  playUntil=listenEnd();
+  player.setPlaying(true).catch((e)=>error(e.message));
+};
+function editStatus(message, working=false) {
+  $("edit-status").textContent=message?serverText(message):"";
+  $("edit-status").classList.toggle("working",working);
+}
+// Every edit goes through here. An uploaded song is encoded before its first one.
+async function editSong(payload) {
+  const version=active;
+  editStatus("");
+  if(needsEncoding(version)&&!await encodeSong(version)) return;
+  if(active!==version) return;
+  await control("retake",payload,editStatus);
 }
 // Only score-based covers wait for transcription. Running songs never block
 // Generate: submitting while busy appends the new song to the queue.
@@ -332,8 +422,8 @@ function showAudio(state, position, frontier) {
     if (Number($("seek").max)!==span) $("seek").max=span;
     if (Number($("seek").value)!==position) $("seek").value=position;
   }
-  if (Number($("cut").max)!==frontier) $("cut").max=frontier;
-  setFlag($("retake"),"disabled",wholeSongModel()||!modelReady||!isReady);
+  if (Number($("cut").max)!==length) { $("cut").max=$("retake-until").max=length; showSection(); }
+  drawEditor();
   buffering("audio",state);
   if (state==="playing") mark("audio_first_render");
   if (state==="playing" && active) hearing(active.id);
@@ -581,7 +671,7 @@ async function serviceLost() {
   while(lost) {
     await new Promise((resolve)=>setTimeout(resolve,2000));
     const info=await fetch("/api/info").then((response)=>response.ok?response.json():null).catch(()=>null);
-    if(info) { lost=false; showModelReadiness(info); if($("notice").textContent===t("error.service_gone")) error(""); if(!modelReady) waitForModel(); }
+    if(info) { lost=false; showModelReadiness(info); if($("notice").textContent===t("error.service_gone")) error(""); if(!modelReady) waitForModel(); loadHistory(); if($("settings-dialog").open && !$("settings-providers").hidden) providers.refresh(); }
   }
 }
 document.addEventListener("visibilitychange",()=>{ if(!document.hidden && answered) fetch("/api/info").catch(serviceLost); });
@@ -1161,6 +1251,7 @@ function songSource(options, compact=false) {
   const model=options.model || "flash";
   const info=generationModel({...options, model});
   tag.dataset.model=model;
+  if(options.api_model) tag.dataset.api=options.api_model;
   tag.dir="ltr";
   tag.textContent=compact && info?.brief ? info.brief : info?.label || model;
   const details=[info?.label || model];
@@ -1184,8 +1275,8 @@ function showSongSource(options) {
   const source=$("song-source");
   source.replaceChildren();
   if(options) source.append(songSource(options));
-  // Uploaded audio has an internal placeholder seed, not a generation seed.
-  $("seed").textContent=options?.seed!=null && options.upload==null ? t("now.seed",{seed:options.seed}) : "";
+  // Uploaded audio and songs made online have an internal placeholder seed, not a generation seed.
+  $("seed").textContent=options?.seed!=null && options.upload==null && options.model!=="acemusic-api" ? t("now.seed",{seed:options.seed}) : "";
 }
 
 // The library can show speech while a music model is loaded, and vice versa.
@@ -1358,14 +1449,14 @@ async function loadHistory(append=false) {
         return btn;
       };
       const ready=typeof modelReady!=="undefined"&&modelReady;
-      const canCover=typeof lastInfo==="undefined"||!["audiocpp","ace-step-1.0"].includes(lastInfo?.model);
-      const coverable=item.status==="complete"&&item.seconds>0;
+      const canCover=typeof lastInfo==="undefined"||coverable(lastInfo);
+      const itemCoverable=item.status==="complete"&&item.seconds>0;
       addAction(t("song.new_version"),()=>newVersionFromRow(item.id),{disabled:!ready,cls:"new-version"});
       const continueBtn=addAction(t("song.continue"),()=>{
         setReference(item);
         $("reference").scrollIntoView({behavior:motion.checked?"instant":"smooth",block:"nearest"});
-      },{disabled:!canCover||!coverable,cls:"song-continue"});
-      continueBtn.dataset.coverable=String(coverable);
+      },{disabled:!canCover||!itemCoverable,cls:"song-continue"});
+      continueBtn.dataset.coverable=String(itemCoverable);
       addAction(t("song.move_workspace"),()=>openMoveDialog(item));
       menu.append(summary,items);
       // Keep rating as the last child of normal rows for sessions.test.cjs DOM parity.
@@ -1496,11 +1587,18 @@ $("song-reference").onclick=()=>{
 // A portable input file is deliberately separate from session checkpoints and
 // local references. Import fills Create; it never starts a model or submits a job.
 const INPUT_FILE_FORMAT="acemusic-generation-inputs";
+function directInputs(source) {
+  return source && typeof source==="object" && !Array.isArray(source) &&
+    (!source.model||source.model==="flash") && !source.upload && !source.score && !source.reference_id;
+}
+function showInputExport(version) {
+  const button=$("export-inputs");
+  const unsupported=version&&!directInputs(version.options);
+  button.disabled=!version||unsupported||(planOnly(version)&&!version.plan);
+  button.title=unsupported?t("inputs.direct_only"):"";
+}
 function portableInputs(source) {
-  if(!source||typeof source!=="object"||Array.isArray(source)||
-     (source.model&&source.model!=="flash")||source.upload||source.score||source.reference_id) {
-    throw new Error(t("inputs.direct_only"));
-  }
+  if(!directInputs(source)) throw new Error(t("inputs.direct_only"));
   const invalid=()=>{ throw new Error(t("inputs.invalid")); };
   const out={};
   for(const key of ["caption","lyrics","keyscale","timesignature","sampler"]) {
@@ -1614,7 +1712,7 @@ function applyGenerationInputs(options) {
   for(const [key,value] of Object.entries(options)) {
     const field=$("form").elements.namedItem(key);
     if(!field) continue;
-    if(["ace-step-1.5","ace-step-1.0"].includes(options.model) && ["sampler","steps","cfg_scale"].includes(key)) continue;
+    if(["ace-step-1.5","ace-step-1.0","acemusic-api"].includes(options.model) && ["sampler","steps","cfg_scale"].includes(key)) continue;
     // A cover always needs a score, even when reusing a direct generation.
     if(key==="yue2_cot" && value==="off" && $("yue2-direct").disabled) continue;
     if(field.type==="checkbox") field.checked=Boolean(value);
@@ -1945,7 +2043,7 @@ async function consume(event, version, token, replay=false) {
     const planned=Number(event.metadata?.duration_seconds);
     if(planned>0&&!["complete","stopped"].includes(version.status)) player.length=Math.max(player.length,planned);
     if(planOnly(version)) {
-      $("export-inputs").disabled=false;
+      showInputExport(version);
       $("reuse-inputs").disabled=false;
     }
     const preview=version.planPreview;
@@ -2017,12 +2115,14 @@ async function consume(event, version, token, replay=false) {
   if (event.event==="fork") {
     compareAudition.note(event);
     syncCompare();
-    trace(event.seconds===undefined?t("trace.retake.bar",{seed:event.seed}):t("trace.retake.seconds",{seconds:event.seconds.toFixed(2),seed:event.seed}));
+    trace(event.seconds===undefined?t("trace.retake.bar",{seed:event.seed}):event.until!==undefined?t("trace.retake.section",{seconds:event.seconds.toFixed(2),until:event.until.toFixed(2),length:event.length.toFixed(2),seed:event.seed}):t("trace.retake.seconds",{seconds:event.seconds.toFixed(2),seed:event.seed}));
     if (event.seconds!==undefined) {
       player.seek(event.seconds);
       $("cut").value=event.seconds.toFixed(2);
       player.cut=event.seconds;
-      player.draw();
+      // The new part stays selected, to try it once more.
+      if (event.length) $("retake-until").value=(event.seconds+event.length).toFixed(2);
+      showSection();
       showAudio(player.state,player.position,player.frontier);
     }
   }
@@ -2126,6 +2226,11 @@ function displayVersion(version, fresh=false) {
   $("play-score").disabled=true;
   $("score-retake").disabled=true;
   $("cut").value=0;
+  $("retake-until").value="";
+  ownLength=ownNext=false; playUntil=0;
+  editStatus("");
+  $("retake-lyrics").value=version?.options?.lyrics||"";
+  $("variation-strength").value=100;
   $("retake-hissyfilter").checked=Boolean(version?.options?.hissyfilter);
   rawABC="";
   scoreShown=false;
@@ -2143,16 +2248,16 @@ function displayVersion(version, fresh=false) {
   submitted=fresh?performance.now():0;
   changeState(version?.status||"idle");
   $("reuse-inputs").disabled=!version;
-  $("export-inputs").disabled=!version||planOnly(version);
+  showInputExport(version);
   if(planOnly(version)) $("reuse-inputs").disabled=true;
 }
 
-async function control(action, payload={}, noteEl=null) {
+async function control(action, payload={}, report=error) {
   if(!active||(!modelReady&&(action==="resume"||action==="retake"))) return;
   const token=epoch;
   try {
     error("");
-    if(noteEl) noteEl.textContent="";
+    if(report!==error) report("");
     const response=await (await api(`/api/sessions/${active.id}/${action}`,payload)).json();
     if(token!==epoch) return;
     if(action==="retake") openVersion(response,true);
@@ -2163,15 +2268,13 @@ async function control(action, payload={}, noteEl=null) {
       watch(active,++epoch,active.cursor,true);
     }
   } catch(e) {
-    if(token===epoch) {
-      error(e.message);
-      if(noteEl) noteEl.textContent=serverText(e.message);
-    }
+    if(token===epoch) report(e.message);
   }
 }
 
 $("form").addEventListener("submit",(e)=>{
   e.preventDefault();
+  if(needsKey) { enterSongKey(); return; }
   // 1.5 reads the recording by ID. Only score-based covers need the
   // transcribed duration here, since they never send the original ID.
   if(!reference) { startSong(); return; }
@@ -2179,7 +2282,8 @@ $("form").addEventListener("submit",(e)=>{
   if(!reference.abc&&!reference.styleOnly) return;
   const extra={};
   if(reference.seconds>0&&!$("form").elements.duration.value) {
-    extra.duration=lastInfo?.model==="yue2" ? Math.min(360,Math.max(1,Math.ceil(reference.seconds))) :
+    extra.duration=onlineModel() ? Math.min(360,Math.max(30,Math.ceil(reference.seconds))) :
+      lastInfo?.model==="yue2" ? Math.min(360,Math.max(1,Math.ceil(reference.seconds))) :
       Math.round(reference.seconds*100)/100;
   }
   if(!reference.styleOnly) {
@@ -2389,34 +2493,59 @@ $("seek").onpointercancel=()=>{ seeking=false; };
 $("seek").oninput=(e)=>{
   const position=Number(e.target.value);
   player.seek(position);
-  // Only what has arrived can be played or cut.
-  $("cut").value=(Math.floor(player.position*25/2)*2/25).toFixed(2);
-  player.cut=Number($("cut").value);
-  player.draw();
+  followSeek(player.position);
 };
-$("cut").oninput=()=>{
-  player.cut=Number($("cut").value);
-  player.draw();
-};
+// A point goes with the playhead. A selected part stays where it is.
+function followSeek(position) {
+  playUntil=0;
+  if(!editPoint()) return;
+  $("cut").value=snap(position).toFixed(2);
+  showSection();
+}
+$("cut").oninput=$("retake-until").oninput=$("variation-strength").oninput=()=>showSection();
+$("retake-length").oninput=()=>{ ownLength=true; showSection(); };
 $("seek-score").oninput=(e)=>score.seek(Number(e.target.value));
 
 function seedForRetake() {
   const value=$("retake-seed").value;
   return value===""?crypto.getRandomValues(new Uint32Array(1))[0] % (2**31-1):Number(value);
 }
+// Words that were changed for the new music; the source song keeps its own.
+// The model reads the music and words behind a new part if it knows which line they start with.
+// After an edit that is the next line, until the user picks another one.
+let ownNext=false;
+function showNextLine() {
+  const select=$("retake-next"), text=$("retake-lyrics").value, lines=sungLines(text);
+  if(!lines.length) $("edit-next").hidden=true;
+  if(document.activeElement===select) return;
+  const last=text.trim().split("\n").length+1;
+  const chosen=ownNext?select.value:String(lineAfterEdit(active?.options.lyrics||"",text));
+  const options=[["0",t("edit.next.none")],...lines,[last,t("edit.next.end")]];
+  const key=JSON.stringify(options);
+  if(select.dataset.lines!==key) {
+    select.dataset.lines=key;
+    select.replaceChildren(...options.map(([value,label])=>new Option(label,value)));
+  }
+  select.value=chosen;
+  if(select.selectedIndex<0) select.value="0";
+}
+const nextLine=()=>$("edit-next").hidden?{}:{next_line:Number($("retake-next").value)};
+$("retake-next").onchange=()=>{ ownNext=true; };
+$("retake-lyrics").addEventListener("input",()=>{ ownNext=false; showNextLine(); });
+const retakeLyrics=()=>$("retake-lyrics").value.trim()===(active.options.lyrics||"").trim()?{}:{lyrics:$("retake-lyrics").value.trim()};
 // The switch only takes part when the service has the filter; a song otherwise keeps its own setting.
 const retakeFilter=()=>lastInfo?.hissyfilter?{hissyfilter:$("retake-hissyfilter").checked?(active.options.hissyfilter||1):0}:{};
 $("retake").onclick=()=>{
-  const payload={seconds:Number($("cut").value),seed:seedForRetake(),...retakeFilter()};
+  const payload={seconds:Number($("cut").value),seed:seedForRetake(),...retakeLyrics(),...retakeFilter()};
   if($("retake-use-duration").checked) {
-    if(active?.options.abc) { error(t("retake.audio_only")); return; }
+    if(active?.options.abc) { editStatus(t("retake.audio_only")); return; }
     for(const key of ["duration","max_duration"]) {
       const field=$("form").elements[key];
       if(!field.reportValidity()) return;
       if(field.value!=="") payload[key]=Number(field.value);
     }
   }
-  control("retake",payload);
+  editSong(payload);
 };
 $("compare-loop").onclick=()=>{
   compareAudition.loop=!compareAudition.loop;
@@ -2436,24 +2565,35 @@ $("compare-switch").onclick=async()=>{
   } catch(e) { $("compare-status").textContent=t("compare.missing"); }
   syncCompare();
 };
-$("rerender").onclick=()=>control("retake",{rerender:true,seed:seedForRetake(),...retakeFilter()});
-$("encode-song").onclick=async()=>{
-  const version=active;
-  if(!needsEncoding(version)||encoding.has(version.id)) return;
+$("replace-section").onclick=()=>{
+  const mode=editMode(), from=Number($("cut").value), length=Number($("retake-length").value);
+  editSong({seconds:from,until:mode==="insert"?from:Number($("retake-until").value),seed:seedForRetake(),
+    ...(mode==="cut"?{length:0}:mode==="insert"||ownLength?{length}:{}),
+    ...(mode==="cut"?{}:{...retakeLyrics(),...nextLine()}),...retakeFilter()});
+};
+$("rerender").onclick=()=>{
+  const strength=Number($("variation-strength").value)/100;
+  editSong({rerender:true,...(strength===1?{}:{strength}),seed:seedForRetake(),...retakeFilter()});
+};
+async function encodeSong(version) {
+  if(encoding.has(version.id)) return false;
   encoding.add(version.id);
-  showEncoding();
+  editStatus(t("retake.encoding"),true);
+  showSection();
   try {
-    error("");
     await api(`/api/sessions/${version.id}/encode`,{});
     version.song={...version.song,encoded:true};
+    if(active===version) editStatus("");
+    return true;
   } catch(e) {
     // The desktop app can install the encoder itself; elsewhere the message names the command.
     const desktop=new URLSearchParams(location.search).get("client")==="desktop";
-    if(desktop&&e.message.startsWith("Install the audio encoder first")) return location.assign("/__desktop/setup?add=encoder");
-    if(active===version) error(e.message);
+    if(desktop&&e.message.startsWith("Install the audio encoder first")) location.assign("/__desktop/setup?add=encoder");
+    else if(active===version) editStatus(e.message);
+    return false;
   }
-  finally { encoding.delete(version.id); showEncoding(); }
-};
+  finally { encoding.delete(version.id); showSection(); }
+}
 $("score-audio").onclick=()=>{
   // Score-only songs finish audio via retake; existing audio, edited, imported, or uploaded
   // scores start a cover from the Compose form using this score.
@@ -2461,7 +2601,10 @@ $("score-audio").onclick=()=>{
   if(!score.edited && modelScore() && !active?.options?.music) {
     autoplay=true;
     player.initialize().catch((e)=>console.error(e));
-    control("retake",{abc_prefix:cleanScore,seed:active.options.seed,music:true},$("score-note"));
+    control("retake",{abc_prefix:cleanScore,seed:active.options.seed,music:true},(msg)=>{
+      error(msg);
+      $("score-note").textContent=msg?serverText(msg):"";
+    });
     return;
   }
   startSong({score:cleanScore,abc:true,music:true},{noteEl:$("score-note")});
@@ -2526,6 +2669,9 @@ function generationModel(info) {
       .replace(/\b[a-z]/g,char=>char.toUpperCase()).replace(/\bTts\b/g,"TTS");
     return {label,path:info.family||"audio.cpp"};
   }
+  if(info.model==="acemusic-api") {
+    return {label:(info.api_model==="acemusic1.1-preview"?"V1.1 Preview":"V1")+" API",path:"ACE Music API"};
+  }
   if(info.model==="ace-step-1.0") {
     return {label:"ACE-Step 1.0", path:"UMT5 → DiT → MusicDCAE + Vocoder"};
   }
@@ -2547,13 +2693,16 @@ function generationModel(info) {
   return null;
 }
 
+// Songs made by the ACE Music API, not on this computer.
+function onlineModel(info=lastInfo) { return info?.model==="acemusic-api"; }
 const BACKEND_NAMES={audiocpp:"audio.cpp",vllm:"vLLM",mlx:"MLX",pytorch:"PyTorch",cpp:"C++",nanovllm:"nano-vLLM",transformers:"Transformers"};
 function showRunningModel(info) {
-  const model=generationModel(info);
+  // Without a model that runs, another one can still be chosen, such as one that runs online.
+  const model=generationModel(info) || (info.readiness==="failed" ? {label:t("settings.generation_model"),path:""} : null);
   const button=$("generation-model");
   const details=$("model-details");
   const lora=$("lora-open");
-  lora.hidden=info.model==="audiocpp"||(!model && info.readiness!=="failed");
+  lora.hidden=info.model==="audiocpp"||onlineModel(info)||(!model && info.readiness!=="failed");
   const adapters=[info.lora,info.dit_lora].filter(Boolean);
   lora.textContent=adapters.length ? "LoRA · "+adapters.map(a=>a.name).join(" + ") : "LoRA ＋";
   lora.title=adapters.length ? "LoRA · "+adapters.map(a=>a.name+" × "+a.scale).join(" + ") : "LoRA";
@@ -2569,12 +2718,12 @@ function showRunningModel(info) {
   const licenses=$("model-license-links");
   const key=[info.model,info.family,info.step_vae,model.label].join("/");
   if(licenses.dataset.model!==key) {
-    licenses.replaceChildren(...modelLicenses.running(info,model.label));
+    licenses.replaceChildren(...(model.path?modelLicenses.running(info,model.label):[]));
     licenses.dataset.model=key;
   }
   const backends=[...new Set([info.lm_backend,info.audio_backend].filter(Boolean))];
   const runtime=backends.map(name=>BACKEND_NAMES[name]||name).join(" / ");
-  details.textContent=[...new Set([model.path,runtime,info.lm_precision||info.flash_precision].filter(Boolean))].join(" · ");
+  details.textContent=[...new Set([onlineModel(info)?"":model.path,runtime,info.lm_precision||info.flash_precision].filter(Boolean))].join(" · ");
 }
 // Offer complete local recipes only. In particular, never pair an installed
 // 1.5 LM with a DiT or VAE that would require a download.
@@ -2587,6 +2736,7 @@ function installedChoices(found, launch) {
     choices.push({model:"ace-step-1.5",step_lm,step_dit,step_vae});
   }
   if (found.step10) choices.push({model:"ace-step-1.0"});
+  for (const api_model of found.api?.models||[]) choices.push({model:"acemusic-api",api_model});
   const catalog=found.audiocpp;
   if(catalog?.versions.length) {
     // Keep the user's explicit build when switching tasks. Without a pin,
@@ -2616,7 +2766,7 @@ function confirmSwitch(choice, launch) {
   const cancel=$("switch-cancel");
   const notice=$("switch-notice");
   $("switch-target").textContent=switchLabel(choice);
-  notice.textContent="";
+  notice.textContent=onlineModel(choice)?t("online.songs"):"";
   cancel.onclick=()=>dialog.close();
   dialog.oncancel=event=>{ if (confirm.disabled) event.preventDefault(); };
   confirm.onclick=async()=>{
@@ -2703,11 +2853,42 @@ $("task-preview").oninput=()=>{
   taskDrafts.set(previewTask,draft);
   storeDraft(previewTask,draft.caption,draft.lyrics,"-1");
 };
+// What is missing before the first song, and the way to it: a model, or the key of an online one.
+let needsKey=false, startState="";
+async function showStart(again=false) {
+  const info=lastInfo, box=$("start-guide"), online=onlineModel(info);
+  const state=online||info?.readiness==="failed" ? info.readiness+info.model : "";
+  if(!state) { startState=""; needsKey=false; box.hidden=true; return; }
+  if(state===startState && !again) return;
+  startState=state;
+  let found;
+  try { found=await (await api("/api/models/installed")).json(); } catch { startState=""; return; }
+  if(state!==startState) return;
+  needsKey=online && found.api?.key===false;
+  const none=!online && found.api && !installedChoices(found,{saved:{}}).some(choice=>!onlineModel(choice));
+  box.hidden=!needsKey && !none;
+  if(box.hidden) return;
+  const say=(id,key)=>{ $(id).dataset.i18n=key; $(id).textContent=t(key); };
+  say("start-title",needsKey?"start.key.title":"start.title");
+  say("start-text",needsKey?"start.key.text":"start.text");
+  say("start-online",needsKey?"providers.enter":"start.online");
+  $("start-online").onclick=needsKey?enterSongKey:async()=>{
+    if($("model-switcher").hidden) await openTaskModels("music",false);
+    $("model-switcher").scrollIntoView({block:"center"});
+    $("installed-models").querySelector("button")?.focus({preventScroll:true});
+  };
+  const add=$("start-add");
+  add.hidden=needsKey;
+  add.href=DESKTOP_CLIENT?"/__desktop/setup?task=music":"https://github.com/ACE-Music/ACE-Music-V1-Flash/blob/main/docs/INSTALL.md";
+  add.target=DESKTOP_CLIENT?"":"_blank";
+  add.rel="noopener";
+}
+function enterSongKey() { return openProviders("ACE Music API"); }
 $("generation-model").onclick=()=>openTaskModels(lastInfo?.audio_kind||"music",false);
 async function openTaskModels(requested,preview) {
   const panel=$("model-switcher");
   panel.hidden=!preview && !panel.hidden;
-  $("model-terms").hidden=preview;
+  $("model-terms").hidden=preview||!$("model-license-links").childElementCount;
   $("model-details").hidden=preview;
   const add=$("add-task-model");
   add.hidden=true;
@@ -2735,22 +2916,33 @@ async function openTaskModels(requested,preview) {
       location.assign("/__desktop/setup?task="+requested);
     };
     status.textContent="";
-    const current={model:"flash",step_vae:"official",...launch};
+    const current={model:"flash",step_vae:"official",...launch,...(onlineModel(launch)?{model:launch.model}:{})};
     const choices=installedChoices(found,launch);
     const task=choice=>choice.model==="audiocpp"?found.audiocpp.models[choice.audiocpp]:"music";
     const matching=choices.filter(choice=>task(choice)===requested);
-    if(!matching.length) {
-      status.textContent=t("create.missing");
+    // Without a model on this computer there may still be those that run online.
+    const bare=!matching.some(choice=>!onlineModel(choice));
+    if(bare) {
+      status.textContent=matching.length?"":t("create.missing");
       // Setup belongs to the desktop client. In a browser, say where it is.
       $("task-setup-elsewhere").hidden=DESKTOP_CLIENT;
     }
     let previous;
     for (const choice of matching) {
-      const source=choice.model==="audiocpp"?"audio.cpp":"ACE Music";
+      const online=onlineModel(choice);
+      const source=choice.model==="audiocpp"?"audio.cpp":online?"ACE Music API":"ACE Music";
       if(previous!==source) {
         const heading=document.createElement("h4");
         heading.textContent=source;
         list.append(heading);
+        if(online) {
+          const note=document.createElement("p");
+          const prices=document.createElement("a");
+          note.className="hint";
+          Object.assign(prices,{href:found.api.prices,target:"_blank",rel:"noreferrer",textContent:t("providers.prices")});
+          note.append(t("online.songs")," ",prices);
+          list.append(note);
+        }
       }
       previous=source;
       const row=document.createElement("button");
@@ -2758,14 +2950,37 @@ async function openTaskModels(requested,preview) {
       row.dir="ltr";
       const logo=document.querySelector('input[name="generation-model"][value="'+choice.model+'"] + .model-face img');
       if(logo) row.append(logo.cloneNode());
-      row.append(choice.model==="audiocpp"?generationModel(choice).label:switchLabel(choice));
+      else if(online) row.append(Object.assign(new Image(),{src:choice.api_model==="acemusic1.1-preview"?"/v1.1.webp":"/v1.webp",alt:""}));
+      row.append(choice.model==="audiocpp"?generationModel(choice).label:online?switchLabel(choice).replace(/ API$/,""):switchLabel(choice));
       if (Object.keys(choice).every(key=>current[key]===choice[key])) {
         row.setAttribute("aria-current","true");
         row.disabled=true;
+      } else if(online && !found.api.key) {
+        const enter=document.createElement("small");
+        enter.textContent=t("providers.enter");
+        row.append(enter);
+        // The key is entered in Settings. Back with one, the switch goes on.
+        row.onclick=async()=>{
+          await openProviders("ACE Music API");
+          try {
+            const {api:now}=await (await api("/api/models/installed")).json();
+            if(!now?.key) return;
+            openTaskModels(requested,preview).then(()=>{ panel.hidden=false; });
+            confirmSwitch(choice,launch);
+          } catch(failure) { status.textContent=serverText(failure.message); }
+        };
       } else {
         row.onclick=()=>confirmSwitch(choice,launch);
       }
       list.append(row);
+    }
+    if(bare && matching.length) {
+      // The way back to this computer stands right above the button that adds a model.
+      const heading=document.createElement("h4"), note=document.createElement("p");
+      heading.textContent=t("create.local");
+      note.className="hint";
+      note.textContent=t("create.missing");
+      list.append(heading,note);
     }
   } catch (failure) {
     if (scan===modelScan) status.textContent=failure.status===404 ? t("settings.upstream") : serverText(failure.message);
@@ -2852,22 +3067,24 @@ $("lora-open").onclick=async()=>{
   }
 };
 
-const wholeSongModel=()=>["ace-step-1.5","yue2","ace-step-1.0","audiocpp"].includes(lastInfo?.model);
+const wholeSongModel=()=>["ace-step-1.5","yue2","ace-step-1.0","audiocpp","acemusic-api"].includes(lastInfo?.model);
 // Only offer playback modes supported by both the model and the service.
 function supportsStreaming(info) {
   if (!info?.model || info.model === "flash") return true;
-  return ["audiocpp","ace-step-1.5"].includes(info.model) && info.streaming === true;
+  return ["audiocpp","ace-step-1.5","acemusic-api"].includes(info.model) && info.streaming === true;
 }
 function showGenerationControls(info) {
   const whole=wholeSongModel();
   const native=info.model==="yue2";
   const step10=info.model==="ace-step-1.0";
+  const online=onlineModel(info);
   const form=$("form");
   if(whole) {
     form.elements.output.value="audio";
     // Keep whole-song playback as the initial choice on the optional models.
     // Polling readiness must never undo a user's choice.
-    if(form.elements.streaming.dataset.model!==info.model) form.elements.streaming.checked=false;
+    // A song made online waits its turn there, so what there is of it plays at once.
+    if(form.elements.streaming.dataset.model!==info.model) form.elements.streaming.checked=online;
   }
   form.elements.duration.placeholder=whole?"-1 · "+t("compose.auto"):t("compose.auto");
   $("yue2-plan").hidden=!native;
@@ -2877,8 +3094,8 @@ function showGenerationControls(info) {
   $("streaming-choice").hidden=!supportsStreaming(info);
   $("flash-output").hidden=!supportsStreaming(info) && !native;
   const coverSection=$("reference")?.closest?.(".form-section");
-  if(coverSection) coverSection.hidden=step10||info.model==="audiocpp";
-  $("reference").hidden=step10||info.model==="audiocpp";
+  if(coverSection) coverSection.hidden=!coverable(info);
+  $("reference").hidden=!coverable(info);
   const songLegend=$("song-section-legend");
   if(songLegend) songLegend.hidden=info.model==="audiocpp"&&(info.audio_kind||"music")!=="music";
   for (const id of ["output-choice","flash-sampling","profile-open"]) $(id).hidden=whole;
@@ -2890,15 +3107,22 @@ function showGenerationControls(info) {
   $("input-files").hidden=whole;
   for(const name of ["concurrency","bpm","keyscale","timesignature"]) {
     const field=form.elements.namedItem(name);
-    field.disabled=name==="concurrency"?whole:native||step10||info.model==="audiocpp";
+    field.disabled=name==="concurrency"?whole:native||step10||online||info.model==="audiocpp";
     field.closest("label").hidden=field.disabled;
   }
   const langField=form.elements.language;
   if(langField) langField.closest("label").hidden=whole;
   if(typeof showInstrumental==="function") showInstrumental();
+  // The service draws its own seed, and takes a length but no upper limit.
+  for(const name of ["seed","max_duration"]) {
+    const field=form.elements.namedItem(name);
+    field.disabled=online;
+    field.closest("label").hidden=online;
+  }
+  $("compose-more").hidden=online;
   for (const input of [form.elements.duration,form.elements.max_duration]) {
     input.min=native?"1":whole?"10":".08";
-    input.max=step10?"240":native?"360":"600";
+    input.max=step10?"240":native||online?"360":"600";
     input.step=whole?"1":".01";
   }
   if(whole) form.elements.duration.min="-1";
@@ -2998,7 +3222,7 @@ function showModelReadiness(info) {
   // Never reuse a source from a different model after a service restart.
   if(lastInfo?.model!==info.model) reference=null;
   // The reference of the last visit comes back once the model it was chosen for is known.
-  if(!lastInfo&&!reference) reference=savedReference(info.model);
+  if(!lastInfo&&!reference) reference=savedReference(info.model,info);
   lastInfo=info;
   if(info.readiness==="ready") {
     restoreTaskDraft(info.audio_kind||"music");
@@ -3062,15 +3286,16 @@ function showModelReadiness(info) {
     row.querySelector("input").disabled=row.hidden;
   });
   $("wake-models").hidden=readiness!=="cold";
-  $("model-readiness").textContent=modelReady?parts.join(t("list.separator")):
+  $("model-readiness").textContent=modelReady?parts.join(t("list.separator"))||(onlineModel(info)?t("online.songs"):generationModel(info)?.label||""):
     t(({failed:"model.failed.note",cold:"model.cold",profiling:"model.profiling"})[readiness]||"model.warming.note")+
     (readiness==="failed" && serviceLog ? " "+t("model.failed.log",{path:serviceLog}) : "");
   changeState(active?.status||"idle");
   if(info.busy) $("initialize-model").disabled=$("weight-bits").disabled=true;
+  showStart();
   $("retake").disabled=wholeSongModel()||!modelReady||!player.frontier;
   $("score-retake").disabled=wholeSongModel()||!modelReady||score.edited||!score.model?.bars||!modelScore();
   document.querySelectorAll("#history-list .new-version").forEach((b)=>b.disabled=!modelReady);
-  const canCover=!["audiocpp","ace-step-1.0"].includes(info.model);
+  const canCover=coverable(info);
   document.querySelectorAll("#history-list .song-continue").forEach((b)=>{
     b.disabled=!canCover||b.dataset.coverable!=="true";
   });
@@ -3210,6 +3435,7 @@ function renderText() {
   refreshBulkLabels();
   fitLanguageMenu();
   showSongSource(active?.options);
+  showInputExport(active);
   showGenerationProgress();
   // Text that depends on state is set by the code that owns the state.
   if(lastInfo) showModelReadiness(lastInfo); else changeState(currentState);
@@ -3372,7 +3598,9 @@ async function spinWorkspace() {
 spin=new Spin({
   api:async(path,data)=>(await api(path,data)).json(),
   problem:showProblem,
-  ready:()=>modelReady&&!wholeSongModel(),
+  ready:spinReady,
+  paid:()=>lastInfo?.model==="acemusic-api",   // each song costs the listener money
+  scores:()=>scoreCovers(),
   prepare:()=>{ secureAudioNotice(); player.initialize().catch((e)=>console.error(e)); },
   play:(version)=>{ autoplay=true; openVersion(version); loadHistory(); },
   left:()=>showSpinSongs().catch((e)=>console.error(e)),
@@ -3592,7 +3820,7 @@ function showReference() {
   if(reference) $("reference-name").textContent=reference.title;
   else applyStatic(slot);
   // A score can be pasted for the models that cover a score; 1.5 covers the audio itself.
-  $("reference-paste").hidden=!scoreCovers(lastInfo?.model);
+  $("reference-paste").hidden=!scoreCovers();
   // A score-based reference stays with the page: a reload keeps it without transcribing or
   // pasting it again. Style-only references have no score to keep.
   if(reference?.abc&&!reference.direct) {
@@ -3613,13 +3841,18 @@ function showReference() {
   else note.textContent=t("cover.transcribing");
   showGenerate();
 }
-// Whether this model makes a cover from a score (Flash and YuE2) rather than from audio.
-function scoreCovers(model) {
-  return !["ace-step-1.5","ace-step-1.0","audiocpp"].includes(model);
+// Whether this model makes a cover from a score (Flash, YuE2 and the online V1.1) rather than from audio.
+function scoreCovers(info=lastInfo) {
+  if(info?.model==="acemusic-api") return info.supports_score===true;
+  return !["ace-step-1.5","ace-step-1.0","audiocpp"].includes(info?.model);
 }
+// Whether it can make a cover at all.
+function coverable(info=lastInfo) { return info?.model==="ace-step-1.5"||scoreCovers(info); }
+// Spin asks for one song after another in words, which Flash and the online models follow.
+function spinReady() { return modelReady&&(!wholeSongModel()||onlineModel()); }
 // The reference kept from the last visit, if it was chosen for this model.
-function savedReference(model) {
-  if(!scoreCovers(model)) return null;
+function savedReference(model,info={model}) {
+  if(!scoreCovers(info)) return null;
   try {
     const saved=JSON.parse(stored("reference")||"null");
     if(saved?.model===(model||"flash")&&saved.abc&&Number.isFinite(saved.seconds)) {
@@ -3676,7 +3909,7 @@ async function bringReferenceInputs(selected, includeCaption=false) {
   if(needSeconds&&!(selected.seconds>0)&&Number(details.options.duration)>0) selected.seconds=Number(details.options.duration);
 }
 async function setReference(song, requestedStrength=null) {
-  if(["audiocpp","ace-step-1.0"].includes(lastInfo?.model)) return;
+  if(!coverable()) return;
   const previous=reference?.id===song.id&&(reference.abc||reference.styleOnly||reference.direct)?reference:null;
   const previousStrength=Number.isInteger(previous?.strength)?previous.strength:0;
   const strengthIndex=requestedStrength??Math.min(2,Math.max(0,Number($("strength-range").value)||0));
@@ -3807,7 +4040,7 @@ $("reference").addEventListener("drop",async(e)=>{
     uploadReference(file);
     return;
   }
-  if(!/\.abc$/i.test(file.name)||!scoreCovers(lastInfo?.model)) return;
+  if(!/\.abc$/i.test(file.name)||!scoreCovers()) return;
   e.preventDefault();
   try {
     if(file.size>2_000_000) throw new Error(t("score.too_large"));
@@ -3897,12 +4130,15 @@ function showGenerationModel(found) {
     $("step10-install").hidden=DESKTOP_CLIENT||found.step10_ready;
     $("launch-native").hidden=!native;
     $("native-install").hidden=DESKTOP_CLIENT||found.yue2_ready;
-    $("launch-flash").hidden=step||native||step10||model.value==="audiocpp";
+    $("launch-flash").hidden=step||native||step10||["audiocpp","acemusic-api"].includes(model.value);
     const note=$("directories-note");
     if(note.dataset.i18n!=="settings.upstream") {
       if(model.value==="audiocpp") {
         delete note.dataset.i18n;
         note.textContent="audio.cpp · "+$("audio-recipe").value;
+      } else if(model.value==="acemusic-api") {
+        delete note.dataset.i18n;
+        note.textContent=t("online.songs");
       } else if(step||native||step10) {
         delete note.dataset.i18n;
         note.textContent=step10?"ACE-Step 1.0 · step10/":native?"YuE2 · yue2/ + yue2/vae/":"ACE-Step 1.5 · step15/";
@@ -3991,7 +4227,7 @@ const launchChoices=()=>{
       return {mode:"auto",...launchPlan.saved,...shared,audiocpp:$("audio-recipe").value,
         audiocpp_version:$("audio-build").value};
     }
-    if (model.value==="yue2" || model.value==="ace-step-1.0") return {mode:"auto",...launchPlan.saved,...shared};
+    if (["yue2","ace-step-1.0","acemusic-api"].includes(model.value)) return {mode:"auto",...launchPlan.saved,...shared};
     if (model.value==="ace-step-1.5") {
       // Flash tuning remains untouched while the other family is active.
       return {mode:"auto",...launchPlan.saved,...shared,...stepRecipe()};
@@ -4223,7 +4459,7 @@ function openProviders(model) {
     showSettingsPane("providers");
   });
 }
-$("settings-dialog").addEventListener("close",()=>{ const {done}=providers; providers.leave(); done?.(); });
+$("settings-dialog").addEventListener("close",()=>{ const {done}=providers; providers.leave(); done?.(); showStart(true); });
 const settingsTabs=[...document.querySelectorAll("[data-settings]")];
 function showSettingsPane(name) {
   for(const tab of settingsTabs) {
@@ -4238,7 +4474,7 @@ function showSettingsPane(name) {
   document.querySelector(".settings-foot").hidden=!["models","storage"].includes(name);
   if(["feedback","about"].includes(name)) showLogs();
   if(name==="assistants") assistants.refresh().catch(failure=>error(failure.message));
-  if(name==="providers") providers.refresh().catch(failure=>error(failure.message));
+  if(name==="providers") providers.refresh();
 }
 for(const tab of settingsTabs) {
   tab.onclick=()=>showSettingsPane(tab.dataset.settings);

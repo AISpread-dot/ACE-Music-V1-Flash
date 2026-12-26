@@ -237,7 +237,7 @@ curl -s -X POST $ACE/api/sessions -d '{
 | `reference_id` | テキスト | ACE-Step 1.5 専用です。録音から直接カバーする、オーディオのある完成済みのライブラリの曲の完全な ID です。`score` と `abc` は指定しないでください。 |
 | `score_octaves` | -2〜2 | `score` のボーカル声部をオクターブ単位で移動してから生成します。別の声でカバーするときに使います。`1` で男性の曲を女性が、`-1` でその逆を歌います。曲には移動後の楽譜が保存されます。 |
 | `score_semitones` | -12〜12 | `score` 全体を半音単位で移調してから生成します。調号、すべての音符、コード名が一緒に移動します。男性の曲を女性が歌うときは、4 度か 5 度上げる（5 か 7）ことがよくあります。 |
-| `bpm`, `keyscale`, `timesignature` | 数値、テキスト、数値 | 計画のテンポ、調（`"B♭ major"`）、1 小節あたりの拍数を上書きします。 |
+| `bpm`, `keyscale`, `timesignature` | 数値、テキスト、テキストまたは数値 | 計画のテンポ、調（`"B♭ major"`）、拍子（`"3/4"`、または 1 小節あたりの拍数。`6` だけなら 6/8）を上書きします。モデルが書く楽譜も同じ値で始まります。 |
 | `language` | テキスト | 歌唱の言語です。`en` や `ko` のようなコード 1 つで指定し、計画に書き込まれます。 |
 | `plan_caption` | テキスト | モデルが計画に書く説明を置き換える説明です。最大 2048 文字です。音楽トークンと DiT はこの説明に従い、`metadata.condition.caption_source` は `given` になります。`N/A` のような仮の値や、`</think>` のようなモデル用のマーカーは拒否されます。 |
 | `plan_caption_prompt` | ブール値 | `true` にすると、計画の後、楽譜と音楽の段階でも `caption` の代わりに `plan_caption` を読みます。`plan_caption` が必要です。説明、歌詞、それらの見出しは合わせて 4096 文字以内にしてください。デフォルトは `false` です。 |
@@ -327,7 +327,7 @@ Web ページは、`format` が `acemusic-generation-inputs`、`version` が 1 �
 
 ## オーディオを取得する
 
-### `GET /api/sessions/{id}/flac`, `/mp3`, `/wav`, `/m4a`, `/opus`
+### `GET /api/sessions/{id}/flac`, `/mp3`, `/wav`, `/m4a`, `/opus`, `/ogg`
 
 曲を 48 kHz ステレオのファイルとして取得します。ラウドネスは −16 LUFS に調整されます。完了した曲のほか、一時停止または停止した曲でも使え、その時点までに生成した内容を取得できます。オーディオがまだない曲にはステータス 400 が返ります。`/m4a` は AAC で、FFmpeg が必要です（Mac では不要）。
 
@@ -337,7 +337,7 @@ curl -s $ACE/api/sessions/$ID/mp3 -o song.mp3
 
 ### `GET /api/export/formats`
 
-このコンピューターで使えるダウンロード形式を返します。`formats` はリストで、各項目に `id`（`flac`、`mp3`、`wav`、`m4a`、`opus`）、`media`（コンテンツタイプ）、`available`、`reason` があります。`reason` は、`available` が `false` のときに足りないものを示し、それ以外では `null` です。
+このコンピューターで使えるダウンロード形式を返します。`formats` はリストで、各項目に `id`（`flac`、`mp3`、`wav`、`m4a`、`opus`、`ogg`）、`media`（コンテンツタイプ）、`available`、`reason` があります。`reason` は、`available` が `false` のときに足りないものを示し、それ以外では `null` です。
 
 <a id="post-apiarchives-and-get-apiarchivesname"></a>
 
@@ -490,7 +490,7 @@ curl -s -X POST $ACE/api/sessions -d "$(jq -n --arg abc "$ABC" \
 | リクエスト | 機能 |
 | --- | --- |
 | `GET …/stems/{name}.opus` | 保存されたトラック。`scale` で保存された Opus |
-| `GET …/stems/{name}/audio.{format}` | 曲のレベルに戻したトラックをダウンロード形式で返します：`flac`、`mp3`、`wav`、`m4a`（AAC）、`opus` |
+| `GET …/stems/{name}/audio.{format}` | 曲のレベルに戻したトラックをダウンロード形式で返します：`flac`、`mp3`、`wav`、`m4a`（AAC）、`opus`、`ogg`（Vorbis） |
 | `POST …/stems/{name}/notes` `{"model": "rosvot"}` | `tools.midi` の audio.cpp モデルでトラックを MIDI に採譜します。`{name}` が `mix` なら曲全体を採譜します。実行中の状態を返すので、`job.status` が変わるまで GET をポーリングします |
 | `GET …/stems/{name}/notes` | 保存された採譜結果：`model`、`family`、`license`、`seconds`、`parts`（`name`、`program`、`drums`、秒単位の `[start, end, MIDI pitch, velocity]` である `notes`） |
 | `GET …/stems/{name}/notes.mid` | 同じ採譜結果の標準 MIDI ファイル |
@@ -619,7 +619,7 @@ curl -s -X POST $ACE/api/library/upload -H 'X-Filename: original.flac' --data-bi
 
 `POST` に `{"models": DIR, "audio": DIR}` を送ると、フォルダーの設定を保存し、そのフォルダーを使ってサービスを再起動します。レスポンスはステータス 202 で、`{"restarting": true}` を返します。サービスは選択したモデルに必要なファイルを確認します。曲を生成中の場合、このリクエストは拒否されます。
 
-切り替えるときは現在のフォルダーと保存済みの設定を維持し、`launch.model` に `flash`、`yue2`、`ace-step-1.5`、`ace-step-1.0` のいずれかを指定します。1.5 ではインストール済みの組み合わせを順に `step_lm`、`step_dit`、`step_vae` に指定します。
+切り替えるときは現在のフォルダーと保存済みの設定を維持し、`launch.model` に `flash`、`yue2`、`ace-step-1.5`、`ace-step-1.0` のいずれかを指定します。[ACE Music API](APP.md#songs-made-online) では `acemusic-api` と、`launch.api_model` に `acemusic1.0` か `acemusic1.1-preview` を指定します。先に API キーが必要です。1.5 ではインストール済みの組み合わせを順に `step_lm`、`step_dit`、`step_vae` に指定します。
 
 同じリクエストにオプションの `launch` オブジェクトを含めると、モデルの実行方法も保存できます。GPU に合わせて選ばれる設定を使う場合は `{"mode": "auto"}` を指定します。手動で設定する場合は `{"mode": "manual", …}` に `precision`、`staged`、`low_vram`、`split_vocab`、`decoder_half` の任意の項目を指定します。
 

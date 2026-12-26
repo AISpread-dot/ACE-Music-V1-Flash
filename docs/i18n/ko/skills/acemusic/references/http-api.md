@@ -77,7 +77,7 @@
 | `score_octaves` | −2~2: `score`의 보컬 성부를 옥타브 단위로 옮긴 뒤 그 악보를 따릅니다 |
 | `score_semitones` | −12~12: `score` 전체를 다른 조로 옮긴 뒤 그 악보를 따릅니다 |
 | `reference_id` | ACE-Step 1.5 전용입니다. 오디오가 있는 완성된 라이브러리 녹음의 전체 ID입니다 |
-| `bpm`, `keyscale`, `timesignature` | 계획의 해당 값을 덮어씁니다(`keyscale`은 `B♭ major` 같은 값이며, `timesignature`는 마디당 박 수입니다). |
+| `bpm`, `keyscale`, `timesignature` | 계획의 해당 값을 덮어씁니다(`keyscale`은 `B♭ major` 같은 값이며, `timesignature`는 `3/4` 같은 값 또는 마디당 박 수입니다). 모델이 쓰는 악보의 헤더도 같은 값입니다. |
 | `language` | 계획의 보컬 언어입니다. `en` 같은 코드 하나를 지정합니다 |
 | `plan_caption` | 계획의 설명을 대신합니다(최대 2048자). 음악 토큰과 DiT가 이 설명을 따릅니다. 자리 표시자(`N/A`)와 모델 표시는 거부됩니다. |
 | `plan_caption_prompt` | `true`: 계획 이후의 단계가 `caption` 대신 `plan_caption`을 읽습니다. `plan_caption`이 필요하며, 설명과 가사, 그 제목을 합쳐 4096자 이내여야 합니다. 기본값은 `false`입니다. |
@@ -92,7 +92,7 @@
 | 요청 | 응답 |
 | --- | --- |
 | `GET /api/sessions/{id}` | `{"id", "status", "options", "song": {"title", "rating", "workspace", "cover"}}` |
-| `GET /api/sessions/{id}/flac`, `/mp3`, `/wav`, `/m4a`, `/opus` | 라우드니스를 −16 LUFS로 맞춘 48 kHz 스테레오 오디오 파일입니다. `/m4a`(AAC)에는 Mac을 제외하고 FFmpeg가 필요합니다 |
+| `GET /api/sessions/{id}/flac`, `/mp3`, `/wav`, `/m4a`, `/opus`, `/ogg` | 라우드니스를 −16 LUFS로 맞춘 48 kHz 스테레오 오디오 파일입니다. `/m4a`(AAC)에는 Mac을 제외하고 FFmpeg가 필요합니다 |
 | `GET /api/export/formats` | `formats`: `id`, `media`, `available`, 사용할 수 없는 형식이면 그 이유인 `reason` |
 | `GET /api/sessions/{id}/pcm?start=S&end=E` | S부터 E까지의 원시 샘플(최대 32초)입니다. float32 리틀 엔디언 형식이며, 스테레오 샘플이 인터리브되어 있습니다. |
 | `POST /api/sessions/{id}/pause`, `/stop`, `/resume` `{}` | 곡의 새 상태 |
@@ -178,7 +178,7 @@
 | `POST /api/sessions/{id}/stems` `{"model": ID}` | 분리를 시작하고 실행 중 상태를 반환합니다. 설치된 모델이 정확히 하나면 `model`을 생략할 수 있습니다. `status`가 `running`이 아닐 때까지 GET을 폴링합니다 |
 | `POST /api/sessions/{id}/stems/cancel` `{}` | 분리나 트랙 작업이 실행 중이었으면 `{"cancelled": true}` |
 | `GET /api/sessions/{id}/stems/{name}.opus` | 트랙 하나. `scale`로 저장된 48 kHz 스테레오 Opus |
-| `GET /api/sessions/{id}/stems/{name}/audio.{format}` | 곡의 레벨로 되돌린 트랙 하나. `flac`, `mp3`, `wav`, `m4a`, `opus` |
+| `GET /api/sessions/{id}/stems/{name}/audio.{format}` | 곡의 레벨로 되돌린 트랙 하나. `flac`, `mp3`, `wav`, `m4a`, `opus`, `ogg` |
 | `POST /api/sessions/{id}/stems/{name}/notes` `{"model": ID}` | `tools.midi`의 모델로 트랙(`mix`: 곡 전체)을 MIDI로 채보합니다. `job.status`가 `running`이 아닐 때까지 GET을 폴링합니다 |
 | `GET /api/sessions/{id}/stems/{name}/notes` | `model`, `family`, `license`, `seconds`, `parts`(`name`, `program`, `drums`, 초 단위 `[start, end, pitch, velocity]`인 `notes`) |
 | `GET /api/sessions/{id}/stems/{name}/notes.mid` | 채보 결과의 MIDI 파일 |

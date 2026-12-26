@@ -62,15 +62,13 @@ fn model_options(command: Command, multiple: bool) -> Command {
         },
     )
     .value_parser(STEP_DITS);
+    let mut models = vec!["flash", STEP_MODEL, "yue2", acemusic::addons::STEP10_MODEL];
+    // The ACE Music API has nothing to install.
+    if !multiple {
+        models.push(acemusic::addons::API_MODEL);
+    }
     command
-        .arg(
-            text("model", "Generation model (default flash)").value_parser([
-                "flash",
-                STEP_MODEL,
-                "yue2",
-                acemusic::addons::STEP10_MODEL,
-            ]),
-        )
+        .arg(text("model", "Generation model (default flash)").value_parser(models))
         .arg(text("step-lm", "ACE-Step 1.5 LM size (default 4B)").value_parser(STEP_LMS))
         .arg(
             text("step-vae", "ACE-Step 1.5 VAE (default official)")
@@ -118,7 +116,7 @@ pub fn model_selection(
     if model == "audiocpp" {
         anyhow::bail!("Use the audio.cpp installer for GGUF weights, or choose a native --model");
     }
-    if model == "flash" && !explicit {
+    if !explicit && (model == "flash" || model == acemusic::addons::API_MODEL) {
         return Ok(Default::default());
     }
     if options.contains_id("precision") {
@@ -216,8 +214,11 @@ fn service_options(command: Command) -> Command {
         .after_help("Native Rust HTTP service, queue and library. Set ACEMUSIC_PYTHON to the existing model environment. Inference and hyperparameters remain in Python.")
         .arg(text("port", "Listen port; defaults to ACEMUSIC_HOST's, else the first free one from 23765").value_parser(value_parser!(u16)))
         .arg(text("audiocpp", "Run a local audio.cpp recipe (MODELS/audio.cpp/ID.json) instead of the recommended backend")
-            .conflicts_with_all(["model","lora","dit-lora","commands","step-lm","step-dit","step-vae","backend","lm-backend","target","decoder","drafter","dit","bits","precision","loop-depth","staged","audio-device","lm-device","draft-text","draft-music","ar-python","audio-python","kv-cache-memory-bytes","gpu-memory-utilization"]))
+            .conflicts_with_all(["model","api-model","lora","dit-lora","commands","step-lm","step-dit","step-vae","backend","lm-backend","target","decoder","drafter","dit","bits","precision","loop-depth","staged","audio-device","lm-device","draft-text","draft-music","ar-python","audio-python","kv-cache-memory-bytes","gpu-memory-utilization"]))
         .arg(text("audiocpp-version", "Installed audio.cpp build ID (default: recommended)").requires("audiocpp"))
+        .arg(text("api-model", "Model of the ACE Music API, with --model acemusic-api (default acemusic1.0); needs an API key from Settings or ACE_API_KEY")
+            .value_parser(acemusic::addons::API_VERSIONS)
+            .requires("model"))
         .arg(text("backend", "Audio backend; cpp renders audio in C++").value_parser(["mlx", "pytorch", "cpp"]))
         .arg(text("lm-backend", "Language model runtime; vLLM where installed, else the captured-graph runtime on an AMD GPU")
             .value_parser(["mlx", "vllm", "transformers", "cpp", "nanovllm"]))
@@ -338,6 +339,14 @@ pub fn launch_options(options: &ArgMatches) -> anyhow::Result<serde_json::Value>
         }
     }
     Ok(serde_json::Value::Object(values))
+}
+
+/// Text for the parts of a song a new version still has to make.
+fn new_text(command: Command) -> Command {
+    lyrics(command).arg(text(
+        "description",
+        "New description for the music to be made; default: the song's",
+    ))
 }
 
 fn hissyfilter() -> Arg {
@@ -541,15 +550,24 @@ pub fn parser() -> Command {
         .subcommand(client("pause", "Pause a generation from another terminal or script; keep models loaded").arg(song(false)))
         .subcommand(client("stop", "Stop a song; keep models loaded (use service stop to exit the service)").arg(song(false)))
         .subcommand(audio(client("resume", "Resume a paused song").arg(song(false))))
-        .subcommand(audio(client("retake", "Keep a prefix and regenerate the rest").arg(song(true)))
+        .subcommand(new_text(audio(client("retake", "Keep a prefix and regenerate the rest").arg(song(true)))
             .arg(text("at", "Seconds to keep").required(true).allow_negative_numbers(true).value_parser(value_parser!(f64)))
             .arg(text("seed", "New sampling seed").allow_negative_numbers(true).value_parser(value_parser!(i64)))
+            .arg(hissyfilter())))
+        .subcommand(new_text(audio(client("replace", "Write part of a finished song again, insert music or cut a part out").arg(song(true)))
+            .arg(text("from", "Start of the section in seconds").required(true).value_parser(value_parser!(f64)))
+            .arg(text("to", "End of the section in seconds; the same as --from inserts music there").required(true).value_parser(value_parser!(f64)))
+            .arg(text("next-line", "Number of the lyrics line sung right after the section; default: the line after the changed words, or 0 (not used) when they begin a verse").value_parser(value_parser!(u32)))
+            .arg(text("length", "Seconds of new music; default: as long as the section, 0 cuts it out").value_parser(value_parser!(f64)))
+            .arg(text("seed", "New sampling seed").allow_negative_numbers(true).value_parser(value_parser!(i64)))
             .arg(hissyfilter()))
+            .after_help("Give all of the song's lyrics with --lyrics or --lyrics-file, with the section's words changed. The song outside the section keeps its audio, except for up to 0.64 seconds next to each join."))
         .subcommand(client("encode", "Encode an uploaded song so it can be retaken or rendered again")
             .arg(song(true))
             .after_help("Needs `acemusic setup --audio-encoder`. The song's description and lyrics help the tokenizer; set them first with `acemusic edit`."))
         .subcommand(audio(client("rerender", "Make a finished song's audio again from its music tokens").arg(song(true)))
             .arg(text("seed", "New DiT seed").allow_negative_numbers(true).value_parser(value_parser!(i64)))
+            .arg(text("strength", "How far the audio may move from the song's, above 0 and up to 1 (default 1: made from noise alone)").value_parser(value_parser!(f64)))
             .arg(hissyfilter()))
         .subcommand(audio(client("export", "Save a song's audio").arg(song(true))))
         .subcommand(client("upload", "Add an audio file to the library")

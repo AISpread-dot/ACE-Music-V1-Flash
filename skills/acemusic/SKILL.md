@@ -2,7 +2,7 @@
 name: acemusic
 description: Generates full songs (48 kHz stereo, up to 10 minutes) on the local machine with ACE Music V1 Flash, from a text description and optional lyrics, through the `acemusic` command line. Also covers an existing song (keeps its melody and chords, changes style and voice), regenerates a song from a point, separates a song into stems (vocals, drums, bass and others), changes the singer's voice or clones a voice from a recording, draws cover art for a song, makes a music video (MP4) of a song, and manages the local song library (upload, list, show, export, edit). Use when the user asks to make, compose, generate or cover a song or instrumental, to make a music video, to change or clone the voice in a song, or to manage ACE Music songs. Not for editing existing audio files (mixing, trimming, effects), speech or text to speech.
 metadata:
-  version: "0.4.0"
+  version: "0.4.1"
   repository: https://github.com/ACE-Music/ACE-Music-V1-Flash
 ---
 
@@ -33,7 +33,7 @@ acemusic run "warm indie folk, fingerpicked acoustic guitar, soft female vocal, 
 
 - The description is style, instruments, mood, voice and tempo. Lyrics use section tags such as `[Verse]`, `[Chorus]`, `[Bridge]`; leave them out for an instrumental.
 - `--duration` sets the target in seconds. Values over 600 use 600. Without it the model chooses. The model may end a song a little earlier than asked.
-- `-o` sets the file and its format (`.flac`, `.mp3`, `.wav`, `.m4a` for AAC, `.opus`). Without `-o`, a redirected standard output receives the audio itself (`acemusic run "…" > song.flac`); on a terminal the file is named after the song.
+- `-o` sets the file and its format (`.flac`, `.mp3`, `.wav`, `.m4a` for AAC, `.opus`, `.ogg` for Vorbis). Without `-o`, a redirected standard output receives the audio itself (`acemusic run "…" > song.flac`); on a terminal the file is named after the song.
 - Short of ideas, or the user wants a demo: `acemusic examples` lists 200 example prompts (`--language ja`, `--style jazz`), and `acemusic run --example 042 -o demo.flac` uses one; a description or lyrics given as well replace the example's.
 - Prompts the user keeps: `acemusic prompt save "description" --lyrics-file words.txt --name "…"` saves one (the page's prompt library shows it too), `acemusic examples --mine` lists them, `acemusic run --example m1a2b3c` uses one, `acemusic prompt rm m1a2b3c` deletes it.
 - `--seed N` sets the sampling seed. Reproduction also depends on model weights, backend, precision and concurrency; a concurrent group does not reproduce each song's standalone token sequence. `--abc` writes a musical score (ABC notation) before the music.
@@ -43,6 +43,17 @@ acemusic run "warm indie folk, fingerpicked acoustic guitar, soft female vocal, 
 - When a score file is saved, the result also has `score_file` and `score_format`. Give the user both paths. No score fields are added when the song has no score.
 
 Generation time depends on the device, precision, score and rendering mode. Use the measured configurations in the repository's backend guide when estimating a wait.
+
+## Make a song online
+
+Without a suitable GPU, or for ACE Music V1 and V1.1 Preview, the service can use the ACE Music API. **Every song costs the user money**, so ask before switching to it and before making several songs, and never repeat an order to try again: `acemusic resume ID` fetches a song that was already ordered. A stopped song is still billed.
+
+```sh
+acemusic service stop
+acemusic service start --model acemusic-api --api-model acemusic1.1-preview
+```
+
+The user enters the key in **Settings** › **Providers** or sets `ACE_API_KEY`; never ask for it in the conversation. Then use `acemusic run` as above, with these limits: length 30 to 360 seconds; tempo, key and meter go in the description; `--score` and `--cover` only with `acemusic1.1-preview`; no plan, retake, LoRA or seed.
 
 ## Cover a song
 
@@ -111,6 +122,8 @@ Spin (new songs one after another) runs in the web page; there is no command for
 | A song's score (transcribed when it has none) | `acemusic score ID -o song.abc` |
 | Export MIDI or MusicXML | `acemusic score ID -o song.mid`, or `-o song.musicxml` |
 | Keep the first 30 s, write the rest again | `acemusic retake ID --at 30 -o new.flac` |
+| Write 28 to 33 s again, with changed words | `acemusic replace ID --from 28 --to 33 --lyrics-file words.txt -o new.flac` |
+| Insert 8 s of music, or cut a part out | `acemusic replace ID --from 46 --to 46 --length 8`, `acemusic replace ID --from 30 --to 46 --length 0` |
 | Save audio again, another format | `acemusic export ID -o song.mp3` |
 | Add an audio file to the library | `acemusic upload song.mp3 --json` (title and lyrics come from its tags) |
 | Write an uploaded song's description or lyrics | `acemusic edit ID --description "…" --lyrics-file words.txt` |

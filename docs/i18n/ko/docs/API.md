@@ -235,7 +235,7 @@ curl -s -X POST $ACE/api/sessions -d '{
 | `reference_id` | 텍스트 | ACE-Step 1.5 전용입니다. 오디오가 있는 완성된 라이브러리 곡의 전체 ID를 지정하면 녹음에서 바로 커버를 만듭니다. `score`와 `abc`는 생략합니다. |
 | `score_octaves` | -2~2 | `score`의 보컬 성부를 옥타브 단위로 옮긴 뒤 그 악보를 따릅니다. 다른 목소리로 커버할 때 씁니다. `1`이면 남성 곡을 여성이, `-1`이면 그 반대로 부릅니다. 곡에는 옮긴 악보가 저장됩니다. |
 | `score_semitones` | -12~12 | `score` 전체를 반음 단위로 조옮김한 뒤 그 악보를 따릅니다. 조표, 모든 음표, 코드 이름이 함께 옮겨집니다. 남성 곡을 여성이 부를 때는 4도나 5도(5 또는 7) 올리는 경우가 많습니다. |
-| `bpm`, `keyscale`, `timesignature` | 숫자, 텍스트, 숫자 | 계획의 템포, 조성(`"B♭ major"`), 마디당 박 수를 덮어씁니다. |
+| `bpm`, `keyscale`, `timesignature` | 숫자, 텍스트, 텍스트 또는 숫자 | 계획의 템포, 조성(`"B♭ major"`), 박자(`"3/4"` 또는 마디당 박 수. `6`만 쓰면 6/8)를 덮어씁니다. 모델이 쓰는 악보도 같은 값으로 시작합니다. |
 | `language` | 텍스트 | 보컬 언어를 `en`, `ko` 같은 코드 하나로 지정하며, 계획에 그대로 기록됩니다. |
 | `plan_caption` | 텍스트 | 모델이 계획에 쓰는 설명을 대신할 설명으로, 최대 2048자입니다. 음악 토큰과 DiT가 이 설명을 따르며, 이때 `metadata.condition.caption_source`는 `given`입니다. `N/A` 같은 자리 표시자와 `</think>` 같은 모델 표시는 거부됩니다. |
 | `plan_caption_prompt` | 불리언 | `true`: 계획 이후의 악보와 음악 단계도 `caption` 대신 `plan_caption`을 읽습니다. `plan_caption`이 필요하며, 설명과 가사, 그 제목을 합쳐 4096자 이내여야 합니다. 기본값은 `false`입니다. |
@@ -321,7 +321,7 @@ curl -s -X POST $ACE/api/sessions -d '{
 
 ## 오디오 가져오기
 
-### `GET /api/sessions/{id}/flac`, `/mp3`, `/wav`, `/m4a`, `/opus`
+### `GET /api/sessions/{id}/flac`, `/mp3`, `/wav`, `/m4a`, `/opus`, `/ogg`
 
 곡을 48 kHz 스테레오 파일로 반환하며, 라우드니스를 −16 LUFS로 맞춥니다. 완료된 곡뿐 아니라 일시 중지되거나 중지된 곡도 지금까지 생성된 오디오를 가져올 수 있습니다. 아직 오디오가 없는 곡은 400으로 응답합니다. `/m4a`는 AAC이며 FFmpeg가 필요하지만 Mac에서는 없어도 됩니다.
 
@@ -331,7 +331,7 @@ curl -s $ACE/api/sessions/$ID/mp3 -o song.mp3
 
 ### `GET /api/export/formats`
 
-이 컴퓨터에서 쓸 수 있는 다운로드 형식입니다. `formats` 목록의 각 항목에는 `id`(`flac`, `mp3`, `wav`, `m4a`, `opus`), `media`(콘텐츠 유형), `available`, `reason`이 있습니다. `reason`은 `available`이 `false`일 때 무엇이 없는지 알려 주며, 그 밖에는 `null`입니다.
+이 컴퓨터에서 쓸 수 있는 다운로드 형식입니다. `formats` 목록의 각 항목에는 `id`(`flac`, `mp3`, `wav`, `m4a`, `opus`, `ogg`), `media`(콘텐츠 유형), `available`, `reason`이 있습니다. `reason`은 `available`이 `false`일 때 무엇이 없는지 알려 주며, 그 밖에는 `null`입니다.
 
 ### `POST /api/archives` 및 `GET /api/archives/{name}`
 
@@ -482,7 +482,7 @@ curl -s -X POST $ACE/api/sessions -d "$(jq -n --arg abc "$ABC" \
 | 요청 | 기능 |
 | --- | --- |
 | `GET …/stems/{name}.opus` | 저장된 트랙. `scale`로 저장된 Opus |
-| `GET …/stems/{name}/audio.{format}` | 곡의 레벨로 되돌린 트랙을 다운로드 형식으로 반환합니다: `flac`, `mp3`, `wav`, `m4a`(AAC), `opus` |
+| `GET …/stems/{name}/audio.{format}` | 곡의 레벨로 되돌린 트랙을 다운로드 형식으로 반환합니다: `flac`, `mp3`, `wav`, `m4a`(AAC), `opus`, `ogg`(Vorbis) |
 | `POST …/stems/{name}/notes` `{"model": "rosvot"}` | `tools.midi`의 audio.cpp 모델로 트랙을 MIDI로 채보합니다. `{name}`이 `mix`면 곡 전체를 채보합니다. 실행 중 상태를 반환하므로 `job.status`가 바뀔 때까지 GET을 폴링하세요 |
 | `GET …/stems/{name}/notes` | 보관된 채보 결과: `model`, `family`, `license`, `seconds`, `parts`(`name`, `program`, `drums`, 초 단위 `[start, end, MIDI pitch, velocity]`인 `notes`) |
 | `GET …/stems/{name}/notes.mid` | 같은 채보 결과의 표준 MIDI 파일 |
@@ -611,7 +611,7 @@ curl -s -X POST $ACE/api/library/upload -H 'X-Filename: original.flac' --data-bi
 
 `POST`에 `{"models": DIR, "audio": DIR}`를 보내면 폴더 설정을 저장하고 해당 폴더를 사용하도록 서비스를 재시작합니다. 응답의 상태 코드는 202이며 본문은 `{"restarting": true}`입니다. 서비스가 선택한 모델에 필요한 파일을 확인합니다. 곡을 생성 중이면 요청이 거부됩니다.
 
-모델을 바꿀 때는 현재 폴더와 저장된 설정을 유지하고 `launch.model`을 `flash`, `yue2`, `ace-step-1.5`, `ace-step-1.0` 중 하나로 지정합니다. 1.5는 설치된 조합 하나를 순서대로 `step_lm`, `step_dit`, `step_vae`에 지정합니다.
+모델을 바꿀 때는 현재 폴더와 저장된 설정을 유지하고 `launch.model`을 `flash`, `yue2`, `ace-step-1.5`, `ace-step-1.0` 중 하나로 지정합니다. [ACE Music API](APP.md#songs-made-online)는 `acemusic-api`로 지정하고 `launch.api_model`을 `acemusic1.0` 또는 `acemusic1.1-preview`로 둡니다. 먼저 API 키가 필요합니다. 1.5는 설치된 조합 하나를 순서대로 `step_lm`, `step_dit`, `step_vae`에 지정합니다.
 
 같은 요청에 선택 사항인 `launch` 객체를 넣어 모델 실행 방식을 저장할 수 있습니다. `{"mode": "auto"}`는 GPU에 맞춰 선택된 구성을 사용합니다. 직접 설정하려면 `{"mode": "manual", …}`에 `precision`, `staged`, `low_vram`, `split_vocab`, `decoder_half` 중 원하는 항목을 지정합니다.
 

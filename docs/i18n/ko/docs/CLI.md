@@ -58,7 +58,7 @@ acemusic run "warm indie folk, fingerpicked guitar, soft female vocal" -o folk.f
 | 오디오 저장 위치 | 명령 |
 | --- | --- |
 | 파일 | `acemusic run "…" -o song.flac` |
-| 다른 형식 | `-o song.mp3`, `-o song.wav`, `-o song.m4a`(AAC), `-o song.opus` 또는 `--format mp3` |
+| 다른 형식 | `-o song.mp3`, `-o song.wav`, `-o song.m4a`(AAC), `-o song.opus`, `-o song.ogg`(Vorbis) 또는 `--format mp3` |
 | 파이프 또는 리디렉션 | `acemusic run "…" > song.flac` 또는 `-o -` |
 | 현재 폴더 | 터미널에서 `-o` 없이 `run`을 실행하면 곡 제목을 이름으로 한 FLAC 파일로 저장합니다. |
 
@@ -184,7 +184,7 @@ acemusic export 71e7e6b0 -o song.mp3
 acemusic export 71e7e6b0 --format wav > song.wav
 ```
 
-`export`는 라이브러리의 곡을 FLAC, MP3, WAV, AAC(`.m4a`) 또는 Opus로 저장합니다. 오디오는 48 kHz 스테레오이며 라우드니스는 −16 LUFS로 맞춥니다. `--format`을 지정하지 않으면 파일 확장자에 따라 형식이 결정됩니다. AAC에는 FFmpeg가 필요하지만 Mac에서는 없어도 됩니다. 생성이 중지된 곡도 내보낼 수 있으며, 그때까지 생성된 부분이 파일에 저장됩니다.
+`export`는 라이브러리의 곡을 FLAC, MP3, WAV, AAC(`.m4a`), Opus 또는 Ogg Vorbis(`.ogg`)로 저장합니다. 오디오는 48 kHz 스테레오이며 라우드니스는 −16 LUFS로 맞춥니다. `--format`을 지정하지 않으면 파일 확장자에 따라 형식이 결정됩니다. AAC에는 FFmpeg가 필요하지만 Mac에서는 없어도 됩니다. 생성이 중지된 곡도 내보낼 수 있으며, 그때까지 생성된 부분이 파일에 저장됩니다.
 
 <a id="scores"></a>
 
@@ -235,6 +235,33 @@ acemusic retake 71e7e6b0 --at 30 --seed 43 -o variation.flac
 ```
 
 자르는 위치는 음악 토큰 하나의 길이인 80 ms 단위로 내림 처리합니다. 따라서 `--at 5`를 지정하면 4.96초 지점에서 자릅니다.
+
+`retake --lyrics-file`과 `--description`으로 다시 만드는 부분의 텍스트를 바꿀 수 있습니다.
+
+`replace`는 완성된 곡의 한 구간만 다시 만들고 나머지는 유지합니다. 결과는 새 곡입니다.
+
+```sh
+acemusic replace 71e7e6b0 --from 28.5 --to 33 --lyrics-file changed.txt -o new-line.flac
+acemusic replace 71e7e6b0 --from 46 --to 46 --length 8 -o with-a-break.flac
+acemusic replace 71e7e6b0 --from 30 --to 46 --length 0 -o shorter.flac
+```
+
+첫 번째 명령은 4.5초를 바꾸고, 두 번째는 8초를 삽입하고, 세 번째는 16초를 잘라냅니다. 참고 사항은 다음과 같습니다.
+
+- 가사를 바꾸려면 해당 줄만 바꾼 곡 전체의 가사를 넘기고, 그 줄이 시작하는 곳에서 구간을 시작하세요. 간주에서 시작하는 구간은 노래 없이 남을 수 있습니다.
+- 시간은 80ms 단위로 반올림합니다. 이음매 옆은 최대 0.64초를 다시 렌더링해 자연스럽게 잇습니다. 나머지 오디오는 원본과 샘플 단위로 같습니다.
+- 구간 뒤가 어느 줄에서 시작하는지 알면 모델은 뒤에 오는 음악과 가사도 읽습니다. 기본값은 바꾼 가사의 다음 줄입니다. 다만 절의 첫 줄부터 바꾸면 꺼집니다. 뒤를 먼저 읽으면 새 가사가 빠지는 일이 많기 때문입니다. `--next-line`은 가사의 줄 번호로 다른 줄을 지정하고, 0은 이 기능을 끕니다. 줄이 없으면 새 부분이 뒤 가사까지 부를 수 있으며 업로드한 곡에서 특히 그렇습니다.
+- 구간은 0초에서 시작할 수 없습니다. 모델이 이어 쓸 음악이 필요하기 때문입니다. 시작 부분은 잘라내기만 할 수 있습니다.
+- 가사나 설명을 바꾸면 이전 내용이 담긴 악보는 새 곡에 남지 않습니다.
+- PyTorch 또는 MLX 오디오 백엔드가 필요합니다. 업로드한 곡은 먼저 [인코딩](COVER.md)해야 합니다.
+
+`rerender`는 같은 음악 토큰으로 오디오 전체를 다시 만듭니다. `--strength`가 1보다 작으면 곡 자체의 잠재 표현에서 시작하므로 값이 작을수록 원본에 가깝습니다.
+
+```sh
+acemusic rerender 71e7e6b0 --strength 0.3 -o close.flac
+```
+
+RTX 3090에서 모델을 불러온 상태로 90초 곡의 15초를 바꾸는 데 5.2초가 걸렸습니다.
 
 <a id="covers"></a>
 
@@ -376,6 +403,18 @@ Recommended (Apple Max and Ultra class)
 
 `acemusic update`는 새 릴리스가 게시되었는지 GitHub에 묻고 설치 방법을 출력합니다. 직접 설치하지는 않습니다.
 
+<a id="songs-made-online"></a>
+
+### 온라인에서 노래 만들기
+
+```sh
+export ACE_API_KEY=…
+acemusic service start --model acemusic-api --api-model acemusic1.1-preview
+acemusic run "Upbeat synth pop, bright female vocal, 120 BPM" --lyrics-file words.txt -o song.flac
+```
+
+노래는 [ACE Music API](APP.md#songs-made-online)가 만들고 곡마다 키에 청구됩니다. 내려받을 것은 없습니다. `--api-model`은 `acemusic1.0`(기본값) 또는 `acemusic1.1-preview`이며, `--score`와 `--cover`는 후자만 지원합니다. **설정** › **제공업체**에 입력한 키가 `ACE_API_KEY`보다 우선합니다. `--duration`은 30~360초입니다. 템포, 조성, 박자는 설명에 적으세요. `pause`와 `resume`은 노래를 두 번 주문하지 않습니다. `stop`으로 멈춘 노래도 청구됩니다.
+
 <a id="measure-speed"></a>
 
 ## 속도 측정
@@ -452,6 +491,7 @@ acemusic run "Acoustic folk, soft female vocal, 96 BPM" \
 | `ACEMUSIC_RUNTIME_DIR` | 관리형 Python 환경의 위치 |
 | `ACEMUSIC_UV` | `setup`에서 사용할 `uv` 프로그램 |
 | `ACEMUSIC_MODEL_REPOSITORY` | `download`에서 사용할 다른 모델 저장소 |
+| `ACE_API_KEY` | [온라인 생성](APP.md#songs-made-online)용 키. 설정에 입력한 키가 없을 때 쓰이며 서비스가 시작될 때 읽습니다 |
 | `HF_TOKEN`, `HF_ENDPOINT`, `MODELSCOPE_API_TOKEN`, `MODELSCOPE_DOMAIN` | 두 모델 허브의 액세스 토큰과 미러 |
 | `ACEMUSIC_ABC2MIDI`, `ACEMUSIC_ABC2XML` | 악보 변환 도구 |
 | `ACEMUSIC_AUDIOCPP_SERVER` | 직접 준비한 [audio.cpp](AUDIOCPP.md) 서버 프로그램의 절대 경로입니다. 설치된 버전 대신 사용합니다. |

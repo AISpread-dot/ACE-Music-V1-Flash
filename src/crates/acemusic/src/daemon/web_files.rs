@@ -1,7 +1,7 @@
 //! The web page's files, compiled into the program, and a version that changes when any of them does.
 
 /// Every file `static_file` serves.
-const STATIC_PATHS: [&str; 61] = [
+const STATIC_PATHS: [&str; 65] = [
     "/",
     "/app.js",
     "/stage-timeline.js",
@@ -51,6 +51,7 @@ const STATIC_PATHS: [&str; 61] = [
     "/pictures-styles.jpg",
     "/player.js",
     "/compare.js",
+    "/editor.js",
     "/worklet.js",
     "/style.css",
     "/examples.json",
@@ -62,6 +63,9 @@ const STATIC_PATHS: [&str; 61] = [
     "/model-picker.css",
     "/ace-step.png",
     "/yue-mark.svg",
+    "/acemusic-api.png",
+    "/v1.webp",
+    "/v1.1.webp",
     "/logo.jpg",
 ];
 
@@ -284,6 +288,10 @@ pub(super) fn static_file(path: &str) -> Option<(&'static str, &'static [u8])> {
             "text/javascript; charset=utf-8",
             include_bytes!("../../../../web/compare.js"),
         ),
+        "/editor.js" => (
+            "text/javascript; charset=utf-8",
+            include_bytes!("../../../../web/editor.js"),
+        ),
         "/worklet.js" => (
             "text/javascript; charset=utf-8",
             include_bytes!("../../../../web/worklet.js"),
@@ -328,6 +336,12 @@ pub(super) fn static_file(path: &str) -> Option<(&'static str, &'static [u8])> {
             "image/svg+xml",
             include_bytes!("../../../../desktop/launcher/yue-mark.svg"),
         ),
+        "/acemusic-api.png" => (
+            "image/png",
+            include_bytes!("../../../../desktop/launcher/acemusic-api.png"),
+        ),
+        "/v1.webp" => ("image/webp", include_bytes!("../../../../web/v1.webp")),
+        "/v1.1.webp" => ("image/webp", include_bytes!("../../../../web/v1.1.webp")),
         "/logo.jpg" => ("image/jpeg", include_bytes!("../../../../web/logo.jpg")),
         _ => return None,
     })

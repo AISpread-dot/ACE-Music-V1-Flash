@@ -39,6 +39,7 @@ Commands:
   stop        Stop a song; keep models loaded (use service stop to exit the service)
   resume      Resume a paused song
   retake      Keep a prefix and regenerate the rest
+  replace     Write part of a finished song again, insert music or cut a part out
   encode      Encode an uploaded song so it can be retaken or rendered again
   rerender    Make a finished song's audio again from its music tokens
   export      Save a song's audio
@@ -144,7 +145,7 @@ Usage: acemusic serve [OPTIONS]
 
 Options:
       --model <model>
-          Generation model (default flash) [possible values: flash, ace-step-1.5, yue2, ace-step-1.0]
+          Generation model (default flash) [possible values: flash, ace-step-1.5, yue2, ace-step-1.0, acemusic-api]
       --step-lm <step-lm>
           ACE-Step 1.5 LM size (default 4B) [possible values: 0.6B, 4B]
       --step-vae <step-vae>
@@ -157,6 +158,8 @@ Options:
           Run a local audio.cpp recipe (MODELS/audio.cpp/ID.json) instead of the recommended backend
       --audiocpp-version <audiocpp-version>
           Installed audio.cpp build ID (default: recommended)
+      --api-model <api-model>
+          Model of the ACE Music API, with --model acemusic-api (default acemusic1.0); needs an API key from Settings or ACE_API_KEY [possible values: acemusic1.0, acemusic1.1-preview]
       --backend <backend>
           Audio backend; cpp renders audio in C++ [possible values: mlx, pytorch, cpp]
       --lm-backend <lm-backend>
@@ -249,7 +252,7 @@ Options:
   -q, --quiet
           Suppress progress on stderr
       --model <model>
-          Generation model (default flash) [possible values: flash, ace-step-1.5, yue2, ace-step-1.0]
+          Generation model (default flash) [possible values: flash, ace-step-1.5, yue2, ace-step-1.0, acemusic-api]
       --step-lm <step-lm>
           ACE-Step 1.5 LM size (default 4B) [possible values: 0.6B, 4B]
       --step-vae <step-vae>
@@ -262,6 +265,8 @@ Options:
           Run a local audio.cpp recipe (MODELS/audio.cpp/ID.json) instead of the recommended backend
       --audiocpp-version <audiocpp-version>
           Installed audio.cpp build ID (default: recommended)
+      --api-model <api-model>
+          Model of the ACE Music API, with --model acemusic-api (default acemusic1.0); needs an API key from Settings or ACE_API_KEY [possible values: acemusic1.0, acemusic1.1-preview]
       --backend <backend>
           Audio backend; cpp renders audio in C++ [possible values: mlx, pytorch, cpp]
       --lm-backend <lm-backend>
@@ -736,10 +741,46 @@ Options:
       --at <at>                      Seconds to keep
       --seed <seed>                  New sampling seed
       --hissyfilter <hissyfilter>    Filter strength after the audio decoder, 0 to 1 (0 turns it off)
+      --lyrics <lyrics>              Lyrics text
+      --lyrics-file <lyrics-file>    UTF-8 lyrics file; '-' reads stdin
+      --description <description>    New description for the music to be made; default: the song's
   -h, --help                         Print help
 ```
 
 <a id="export"></a>
+
+<a id="replace"></a>
+
+## replace
+
+```text
+Write part of a finished song again, insert music or cut a part out
+
+Usage: acemusic replace [OPTIONS] --from <from> --to <to> <song>
+
+Arguments:
+  <song>  Song ID, unique ID prefix or exact title
+
+Options:
+      --json                         Print one JSON result
+  -q, --quiet                        Suppress progress on stderr
+      --score-output <score-output>  Score file; defaults to the audio filename with a score extension
+      --score-format <score-format>  Score export format; defaults to score extension, otherwise abc [possible values: abc, midi, musicxml]
+  -o, --output <output>              Audio file; '-' writes binary stdout
+      --format <format>              Audio format; defaults to output extension, otherwise flac [possible values: flac, mp3, wav, m4a, opus, ogg]
+      --from <from>                  Start of the section in seconds
+      --to <to>                      End of the section in seconds; the same as --from inserts music there
+      --next-line <next-line>        Number of the lyrics line sung right after the section; default: the line after the changed words, or 0 (not used) when they begin a verse
+      --length <length>              Seconds of new music; default: as long as the section, 0 cuts it out
+      --seed <seed>                  New sampling seed
+      --hissyfilter <hissyfilter>    Filter strength after the audio decoder, 0 to 1 (0 turns it off)
+      --lyrics <lyrics>              Lyrics text
+      --lyrics-file <lyrics-file>    UTF-8 lyrics file; '-' reads stdin
+      --description <description>    New description for the music to be made; default: the song's
+  -h, --help                         Print help
+
+Give all of the song's lyrics with --lyrics or --lyrics-file, with the section's words changed. The song outside the section keeps its audio, except for up to 0.64 seconds next to each join.
+```
 
 ## encode
 
@@ -777,6 +818,7 @@ Options:
   -o, --output <output>              Audio file; '-' writes binary stdout
       --format <format>              Audio format; defaults to output extension, otherwise flac [possible values: flac, mp3, wav, m4a, opus, ogg]
       --seed <seed>                  New DiT seed
+      --strength <strength>          How far the audio may move from the song's, above 0 and up to 1 (default 1: made from noise alone)
       --hissyfilter <hissyfilter>    Filter strength after the audio decoder, 0 to 1 (0 turns it off)
   -h, --help                         Print help
 ```
