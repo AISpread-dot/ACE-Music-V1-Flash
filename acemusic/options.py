@@ -4,7 +4,7 @@ import math
 import re
 import secrets
 
-from .lm.contract import MAX_DURATION_SECONDS, prepare_user_prompt, usable_caption
+from .lm.contract import MAX_DURATION_SECONDS, is_instrumental_lyric, prepare_user_prompt, usable_caption
 from .solver import DEFAULT_SAMPLER, default_steps
 
 
@@ -71,6 +71,24 @@ def score_metas(abc: str) -> dict:
         bpm = float(tempo[3]) * (4 * int(tempo[1]) / int(tempo[2]) if tempo[1] else 1)
         metas["bpm"] = int(bpm) if bpm.is_integer() else round(bpm, 1)
     return metas
+
+
+def with_tempo(abc: str, bpm: float) -> str:
+    """The score at another tempo: every tempo it states, a change inside it included, moves with
+    the first one. The notes stay as written, and the music model plays them at the tempo of the
+    score, whatever the plan says (issue #319)."""
+    own = score_metas(abc).get("bpm")
+    if own is None:
+        header = re.search(r"^K:", abc, re.M)
+        unwritten = header and not re.search(r"^Q:", abc[: header.start()], re.M)
+        return f"{abc[: header.start()]}Q:1/4={bpm:.15g}\n{abc[header.start() :]}" if unwritten else abc
+    if abs(own - bpm) < 0.1:
+        return abc
+
+    def moved(line):
+        return f"{line[1]}{round(float(line[2]) * bpm / own, 1):.15g}"
+
+    return re.sub(r"((?:^|\[)Q:\s*(?:\d+/\d+\s*=\s*)?)(\d+(?:\.\d+)?)", moved, abc, flags=re.M)
 
 
 def metre_fraction(text) -> tuple[int, int] | None:
@@ -219,7 +237,7 @@ def validate_options(values: dict) -> dict:
         # the vocal line by whole octaves (up one to have a man's song sung by a woman). The
         # moved score is what is kept with the song, so the shifts themselves are not stored
         # and a retake does not move it again.
-        from .cover.transpose import shift_vocal, transpose
+        from .cover.transpose import melody_only, retime, shift_vocal, transpose
 
         for name, limit in (("score_semitones", 12), ("score_octaves", 2)):
             amount = values.get(name) or 0
@@ -227,16 +245,61 @@ def validate_options(values: dict) -> dict:
                 raise ValueError(f"{name} must be a whole number from -{limit} to {limit}")
         score = transpose(score, int(values.get("score_semitones") or 0))
         score = shift_vocal(score, int(values.get("score_octaves") or 0))
+        # A remix in another style can have its own tempo and choose its own chords. The length
+        # given with a new tempo is the original song's, and changes with it.
+        tempo, speed = (
+            None if values.get(name) in (None, "") else float(values[name]) for name in ("score_bpm", "score_speed")
+        )
+        if tempo is not None and speed is not None:
+            raise ValueError("Give score_bpm or score_speed, not both")
+        if tempo is not None or speed is not None:
+            if tempo is not None and not 30 <= tempo <= 300:
+                raise ValueError("score_bpm must be between 30 and 300")
+            if speed is not None and not 0.5 <= speed <= 2:
+                raise ValueError("score_speed must be between 0.5 and 2")
+            score, faster = retime(score, tempo, speed=speed)
+            if out["duration"] is not None:
+                out["duration"] = min(round(out["duration"] / faster, 2), out["max_duration"] or MAX_DURATION_SECONDS)
+            out["bpm"] = None
+        if values.get("score_chords", True) in (False, "false"):
+            score = melody_only(score)
         complete = completed_abc_prefix(score + "\n")
         if not complete:
             raise ValueError("The musical score needs a K: header and at least one complete bar")
         out["score"] = complete
         out["abc"] = True
+        if out.get("bpm"):
+            out["score"] = complete = with_tempo(complete, float(out["bpm"]))
         # The plan is written before the score, with the score's key, metre and tempo as its
         # values, as given values are; values the request gives itself win.
         for name, value in score_metas(complete).items():
             if out.get(name) is None:
                 out[name] = value
+    # Reference clips of library songs, by song ID; kept only when given. The voice sings the new
+    # song. The style clip can stand in the prompt's reference slot, in an earlier turn, or both.
+    for name in ("voice", "style"):
+        song = str(values.get(name) or "").strip()
+        if song:
+            if not re.fullmatch(r"[0-9a-f]{32}", song):
+                raise ValueError(f"{name} must be the ID of a song in the library")
+            if not out["music"]:
+                raise ValueError(f"A {name} reference needs music")
+            out[name] = song
+    if out.get("voice"):
+        if is_instrumental_lyric(out["lyrics"]):
+            raise ValueError("A voice reference needs lyrics to sing")
+        if out.get("score"):
+            raise ValueError("A voice reference cannot be combined with a given score")
+        # The new words are followed reliably only with a score.
+        out["abc"] = True
+    if out.get("style"):
+        for name, default in (("style_slot", True), ("style_turn", False)):
+            value = values.get(name, default)
+            if not isinstance(value, bool):
+                raise ValueError(f"{name} must be true or false")
+            out[name] = value
+        if not (out["style_slot"] or out["style_turn"]):
+            raise ValueError("Use the style reference in the reference slot, as a chat turn, or both")
     # Concurrency: how many queued new songs may be generated at once (the language model
     # decodes them together); 1 makes them one after another.
     out["concurrency"] = int(values.get("concurrency") or 1)

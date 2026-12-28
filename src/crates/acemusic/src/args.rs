@@ -349,6 +349,16 @@ fn new_text(command: Command) -> Command {
     ))
 }
 
+fn style_reference(command: Command) -> Command {
+    command
+        .arg(text("style", "Library song or audio file whose sound the new song follows"))
+        .arg(
+            text("style-as", "Where the model finds the style: the prompt's reference slot, an earlier chat turn, or both")
+                .value_parser(["slot", "turn", "both"])
+                .default_value("slot"),
+        )
+}
+
 fn hissyfilter() -> Arg {
     text(
         "hissyfilter",
@@ -374,7 +384,7 @@ fn model_source(command: Command) -> Command {
         .arg(
             text(
                 "source",
-                "Where to download from; auto takes Hugging Face when it answers, else ModelScope",
+                "Where to download from; auto takes the source that answers best, Hugging Face first",
             )
             .value_parser(["auto", "huggingface", "modelscope"])
             .default_value("auto"),
@@ -422,9 +432,16 @@ pub fn parser() -> Command {
         .subcommand(start)
         .subcommand(client("stop", "Stop the service and release model memory"));
 
-    let run = song_inputs(
+    let run = style_reference(song_inputs(
         audio(lyrics(client("run", "Make a song and save its audio"))),
         true,
+    ))
+    .arg(
+        text(
+            "voice",
+            "Library song or audio file whose singer sings the new lyrics",
+        )
+        .conflicts_with_all(["score", "cover"]),
     )
     .arg(flag("whole-song", "Render once after all music tokens"))
     .arg(
@@ -510,7 +527,7 @@ pub fn parser() -> Command {
             .arg(flag("again", "Separate again even if this song already has stems from the model"))
             .arg(flag("list", "List installed separation models and their licenses").conflicts_with_all(["model", "output", "format", "again"]))
             .arg(flag("cancel", "Cancel this song's running separation").conflicts_with_all(["model", "output", "format", "again", "list"]))
-            .after_help("Stems are kept with the song and open in the Studio page. Saved stems keep the song's loudness, so they add up to the exported song. Each model's license applies to its output."))
+            .after_help("Stems are kept with the song and open in the editor. Saved stems keep the song's loudness, so they add up to the exported song. Each model's license applies to its output."))
         .subcommand(client("picture", "Draw artwork or video clips for a library song with an image or video model on this computer")
             .arg(song(false).required_unless_present_any(["list", "install", "engines", "engine"]))
             .arg(text("style", "Style of the pictures; see --list. Default: one that suits the song"))
@@ -544,6 +561,40 @@ pub fn parser() -> Command {
             .arg(text("output", "MP4 file; defaults to the song's title").short('o'))
             .arg(flag("list", "List the themes").conflicts_with("song"))
             .after_help("A browser draws the video on this computer's graphics card: Chrome, Edge, Chromium or Brave without a window, or the usual browser when none of them is installed."))
+        .subcommand(client("project", "Edit a film of songs, stems, speech, sounds, pictures, videos, themes, texts and code on many tracks")
+            .arg(Arg::new("action").help("What to do").required(true).value_parser(["list", "new", "show", "edit", "make", "captions", "look", "add", "undo", "join", "changes", "export", "delete"]))
+            .arg(Arg::new("project").help("Project id, the beginning of one, or its exact name"))
+            .arg(Arg::new("input").help("edit: the changes as JSON, a file with them, or - for standard input. make: the words of one clip, or a list of clips as JSON, as for edit; nothing shows what can be made here. add: a picture, video or sound file"))
+            .arg(text("name", "new: name of the project"))
+            .arg(text("song", "new: begin with this library song"))
+            .arg(text("shape", "new: shape of the picture").value_parser(["16:9", "9:16", "1:1", "4:5", "3:4", "4:3", "21:9"]))
+            .arg(text("by", "Who makes the change. Give each agent its own name").default_value("cli"))
+            .arg(text("note", "edit: what the change is for, in a few words"))
+            .arg(text("doing", "edit, join: what this agent works on, shown to the others"))
+            .arg(text("base", "edit: the revision the changes were decided on. A clip somebody else has changed since is then refused").value_parser(value_parser!(u64)))
+            .arg(flag("dry-run", "edit: say what would happen and change nothing"))
+            .arg(text("kind", "make: what the words are for").value_parser(["speech", "sound", "music", "picture", "video"]))
+            .arg(text("model", "make, captions: model ID"))
+            .arg(text("language", "captions: the language spoken, such as Chinese; found by itself otherwise"))
+            .arg(flag("lyrics", "captions: write down what is sung in the songs instead of what is said"))
+            .arg(flag("clear", "captions: take the captions away that are there"))
+            .arg(text("voice", "make: voice of the speech model"))
+            .arg(text("seconds", "make: length of a sound, music or video").value_parser(value_parser!(f64)))
+            .arg(text("start", "make: where the clip begins, in seconds, or 'end', 'after:CLIP' (default end)"))
+            .arg(text("clip", "make: make this clip again, with other words or as it was. captions: listen to this clip alone"))
+            .arg(text("cancel", "make: stop making this clip"))
+            .arg(flag("paid", "make: you agreed to pay for clips or music made online"))
+            .arg(flag("no-wait", "make: return at once; show lists what is being made"))
+            .arg(text("at", "look: times in seconds, separated by commas"))
+            .arg(text("from", "look, export: begin here, in seconds").value_parser(value_parser!(f64)))
+            .arg(text("to", "look, export: end here, in seconds").value_parser(value_parser!(f64)))
+            .arg(text("count", "look: how many pictures between --from and --to (default 12)").value_parser(value_parser!(u64).range(1..=48)))
+            .arg(text("width", "look: width of each picture").value_parser(value_parser!(u64).range(80..=1920)))
+            .arg(text("since", "changes: only those after this revision").value_parser(value_parser!(u64)))
+            .arg(text("revision", "undo: this change instead of the last one of --by").value_parser(value_parser!(u64)))
+            .arg(text("quality", "export: lines of the picture").default_value("1080").value_parser(["720", "1080", "2160"]))
+            .arg(text("output", "look: JPEG file; export: MP4 file").short('o'))
+            .after_help("Several agents can work on one project at once, beside the person who has it open in the page. Changes to different clips are both kept. Seeing and exporting a project needs Chrome, Edge, Chromium or Brave."))
         .subcommand(Command::new("mcp").about("Serve these commands as tools to an assistant such as ChatGPT or Claude (MCP over standard input and output)")
             .after_help("An assistant starts this by itself. Connect one in the page under Settings, Assistants."))
         .subcommand(client("ps", "Show model and task status without starting models"))
@@ -562,9 +613,21 @@ pub fn parser() -> Command {
             .arg(text("seed", "New sampling seed").allow_negative_numbers(true).value_parser(value_parser!(i64)))
             .arg(hissyfilter()))
             .after_help("Give all of the song's lyrics with --lyrics or --lyrics-file, with the section's words changed. The song outside the section keeps its audio, except for up to 0.64 seconds next to each join."))
+        .subcommand(style_reference(audio(lyrics(client("remix", "Make a song again in another style, with its melody and words").arg(song(true)))))
+            .arg(Arg::new("description").required(true).help("The new style; the song follows it word for word"))
+            .arg(text("bpm", "New tempo, 30 to 300; the melody keeps the nearest pace").value_parser(value_parser!(f64)))
+            .arg(text("speed", "How many times faster the song plays, 0.5 to 2; 1.2 is 20% faster").value_parser(value_parser!(f64)).conflicts_with("bpm"))
+            .arg(flag("melody-only", "Keep the melody and let the model choose the chords"))
+            .arg(text("seed", "Sampling seed").allow_negative_numbers(true).value_parser(value_parser!(i64)))
+            .after_help("The song's score is what stays: its melody and, without --melody-only, its chords. A song without a score needs SheetSage2 (`acemusic sheetsage2`). Name instruments, drums and bass in the description, and what should be gone."))
         .subcommand(client("encode", "Encode an uploaded song so it can be retaken or rendered again")
             .arg(song(true))
             .after_help("Needs `acemusic setup --audio-encoder`. The song's description and lyrics help the tokenizer; set them first with `acemusic edit`."))
+        .subcommand(lyrics(client("reference", "Prepare a song as the voice or the style of new songs"))
+            .arg(Arg::new("song").required(true).help("Song ID, unique ID prefix, exact title, or an audio file"))
+            .arg(text("as", "What new songs take from it").required(true).value_parser(["voice", "style"]))
+            .arg(text("start", "Where the clip starts, in seconds; default: the passage with the most singing or sound").value_parser(value_parser!(f64)))
+            .after_help("Needs `acemusic setup --audio-encoder`. A clip has up to 20 seconds. A voice is separated from its song first, and its words are transcribed unless --lyrics or --lyrics-file gives them. `acemusic run --voice SONG` and `--style SONG` prepare a song that has no clip yet."))
         .subcommand(audio(client("rerender", "Make a finished song's audio again from its music tokens").arg(song(true)))
             .arg(text("seed", "New DiT seed").allow_negative_numbers(true).value_parser(value_parser!(i64)))
             .arg(text("strength", "How far the audio may move from the song's, above 0 and up to 1 (default 1: made from noise alone)").value_parser(value_parser!(f64)))

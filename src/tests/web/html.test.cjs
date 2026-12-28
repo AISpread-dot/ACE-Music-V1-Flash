@@ -16,6 +16,7 @@ const PAIRED_TAGS = new Set([
   'select', 'optgroup', 'option', 'table', 'thead', 'tbody',
   'tr', 'th', 'td', 'nav', 'label', 'summary', 'button',
   'ul', 'ol', 'li', 'dl', 'dt', 'dd', 'p', 'span', 'legend',
+  'h1', 'h2', 'h3', 'h4', 'h5', 'h6',
 ]);
 
 const CONTAINER_ONLY_TAGS = new Set([

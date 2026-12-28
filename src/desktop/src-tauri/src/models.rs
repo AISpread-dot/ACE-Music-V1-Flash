@@ -3,7 +3,8 @@
 use crate::audio_models as audio;
 
 use acemusic::addons::{Addons, Step15};
-use acemusic::fetch::{self, Hub, Progress, Source};
+use acemusic::fetch::{self, Hub, Progress};
+use acemusic::mirrors::{self, Choice};
 use acemusic::pictures::Selection;
 use acemusic::plan::{Precision, Runtime};
 use anyhow::Result;
@@ -14,8 +15,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 /// What the page asks for: a folder (empty for the default one), the chosen precision,
-/// a hub or "auto", and a token the user typed, which is used for this request and
-/// never saved.
+/// where to download from (empty for the saved choice), and a token the user typed, which is
+/// used for this request and never saved.
 #[derive(Clone, serde::Deserialize)]
 pub struct Request {
     pub path: String,
@@ -33,6 +34,9 @@ pub struct Request {
     /// Picture models that sd.cpp draws with.
     #[serde(default)]
     pub pictures: Vec<String>,
+    /// Language models that llama.cpp writes lyrics with.
+    #[serde(default)]
+    pub writers: Vec<String>,
     #[serde(default)]
     pub step10: bool,
     pub step_lm: Option<String>,
@@ -49,10 +53,17 @@ struct Wanted {
     audio: Vec<audio::Model>,
     packages: Vec<crate::audio_catalog::Selection>,
     pictures: Selection,
+    writers: Vec<String>,
     reuse_engine: bool,
 }
 
 fn wanted(request: &Request) -> Result<Wanted> {
+    // The same choice as in the settings of the music page.
+    if let Some(choice) = Choice::parse(&request.source)
+        && choice != mirrors::choice()
+    {
+        choice.save()?;
+    }
     let step = match (&request.step_lm, &request.step_dit) {
         (Some(lm), Some(dit)) => Some(
             Step15::new(lm, &[dit])?.with_vae(
@@ -80,6 +91,8 @@ fn wanted(request: &Request) -> Result<Wanted> {
     let packages = crate::audio_catalog::select(&root, &request.audiocpp)?;
     let audio = audio::select(&root, &request.audiocpp)?;
     let pictures = Selection::new(&request.pictures)?;
+    let writers = request.writers.clone();
+    acemusic::llama::check(&writers)?;
     let reuse_engine = !request.audiocpp.is_empty()
         && audio::saved_engine(&acemusic::settings::read()).is_some_and(|(id, _)| {
             request
@@ -90,13 +103,8 @@ fn wanted(request: &Request) -> Result<Wanted> {
     // Returning from Settings to add a component must not change a working
     // Flash installation or depend on the main model registry being online.
     if request.addons_only {
-        let hf_token = if request.source == "modelscope" {
-            None
-        } else {
-            token
-        };
         return Ok(Wanted {
-            hub: Hub::new(Source::HuggingFace, hf_token),
+            hub: Hub::of(None, token),
             root,
             folders: Vec::new(),
             files: Vec::new(),
@@ -104,21 +112,11 @@ fn wanted(request: &Request) -> Result<Wanted> {
             audio,
             packages,
             pictures,
+            writers,
             reuse_engine,
         });
     }
-    let hub = match Source::parse(&request.source) {
-        Some(source) => Hub::new(source, token),
-        // Hugging Face when it answers from here, else ModelScope.
-        None => {
-            let first = Hub::new(Source::HuggingFace, token.clone());
-            if first.reachable() {
-                first
-            } else {
-                Hub::new(Source::ModelScope, token)
-            }
-        }
-    };
+    let hub = Hub::of(None, token);
     let plan = acemusic::plan::recommend(&acemusic::hardware::detect());
     let runtime = plan.as_ref().map_or(Runtime::Vllm, |plan| plan.runtime);
     let precision = request
@@ -140,6 +138,7 @@ fn wanted(request: &Request) -> Result<Wanted> {
         audio,
         packages,
         pictures,
+        writers,
         reuse_engine,
     })
 }
@@ -156,9 +155,9 @@ pub fn failure(error: &anyhow::Error) -> Value {
             message.push('\n');
         }
         message.push_str(&format!("({})", command.status));
-        return json!({"kind": "setup", "source": null, "message": message});
+        return json!({"kind": "setup", "hub": null, "message": message});
     }
-    let (kind, endpoint) = if let Some(refused) = error.downcast_ref::<fetch::Refused>() {
+    let (kind, hub) = if let Some(refused) = error.downcast_ref::<fetch::Refused>() {
         let kind = if refused.token {
             "forbidden"
         } else {
@@ -170,15 +169,9 @@ pub fn failure(error: &anyhow::Error) -> Value {
     } else {
         ("other", None)
     };
-    // Which hub answered so: with "auto" the page does not know which one was asked.
-    let source = endpoint.map(|endpoint| {
-        if endpoint.contains("modelscope") {
-            Source::ModelScope
-        } else {
-            Source::HuggingFace
-        }
-    });
-    json!({"kind": kind, "source": source, "message": format!("{error:#}")})
+    // Which hub answered so: the page does not know which one was asked.
+    let hub = hub.map(|endpoint| mirrors::host(endpoint));
+    json!({"kind": kind, "hub": hub, "message": format!("{error:#}")})
 }
 
 /// Keep a failed command's output beside service.log, so it can still be sent after the
@@ -263,6 +256,22 @@ pub fn offer(request: &Request) -> Result<Value> {
         picture_bytes += total;
         remaining += left;
     }
+    let mut writer_bytes = 0;
+    if !wanted.writers.is_empty() {
+        writer_bytes = acemusic::llama::engine_bytes()?;
+        remaining += writer_bytes;
+        if writer_bytes > 0 {
+            missing.push("llama.cpp");
+        }
+    }
+    for id in &wanted.writers {
+        let model = acemusic::llama::model(id)?;
+        if !model.present(&wanted.root) {
+            missing.push(id);
+        }
+        writer_bytes += model.size();
+        remaining += model.remaining(&wanted.root);
+    }
     let mut unknown_size = false;
     let previews = wanted
         .audio
@@ -289,13 +298,13 @@ pub fn offer(request: &Request) -> Result<Value> {
         configure |= pending;
     }
     Ok(json!({
-        "source": wanted.hub.source,
+        "source": mirrors::choice().name(),
         "repository": wanted.hub.repository,
         "path": wanted.root,
         "folders": missing,
         "unknown_size": unknown_size,
         "needs_install": configure || wanted.extra.needs_install(&wanted.root),
-        "bytes": audio_bytes + picture_bytes + wanted.extra.bytes() + wanted.files.iter().map(|file| file.size).sum::<u64>(),
+        "bytes": audio_bytes + picture_bytes + writer_bytes + wanted.extra.bytes() + wanted.files.iter().map(|file| file.size).sum::<u64>(),
         "remaining_bytes": remaining,
     }))
 }
@@ -312,6 +321,21 @@ pub struct Status {
     pub installing: Option<String>,
 }
 
+/// Do `work`, and once more after `release` when the running service was in the way. What was
+/// fetched and verified the first time is kept, so the second time only puts it in place.
+fn freeing_models(
+    mut work: impl FnMut() -> Result<()>,
+    release: impl FnOnce() -> Result<()>,
+) -> Result<()> {
+    match work() {
+        Err(error) if error.is::<fetch::ModelsInUse>() => {
+            release()?;
+            work()
+        }
+        result => result,
+    }
+}
+
 #[derive(Default)]
 pub struct Downloads {
     pub status: Mutex<Status>,
@@ -321,8 +345,10 @@ pub struct Downloads {
 impl Downloads {
     /// Start a download unless one is running.
     ///
-    /// `release` runs first. The service holds a read lease on the model folder, and
-    /// replacing a verified file fails until that lease is gone.
+    /// The service holds a read lease on the model folder, so files it may be using cannot be
+    /// replaced. New ones are added beside it. `release` frees the folder, and is asked only
+    /// when a verified file is to replace one that is there: most downloads leave the
+    /// service, and a song it is making, alone.
     pub fn start(
         self: &Arc<Self>,
         request: Request,
@@ -341,66 +367,75 @@ impl Downloads {
         self.cancel.store(false, Ordering::Relaxed);
         let downloads = self.clone();
         std::thread::spawn(move || {
-            let result = (|| {
-                release(&mut |text| {
-                    downloads.status.lock().unwrap().installing = Some(text.to_owned());
-                })?;
-                downloads.status.lock().unwrap().installing = None;
-                wanted(&request)
-            })()
-            .and_then(|wanted| {
-                downloads.status.lock().unwrap().path = Some(wanted.root.clone());
-                let mut progress =
-                    |state: &Progress| downloads.status.lock().unwrap().progress = state.clone();
-                if let Some(engine) = wanted.engine()? {
-                    crate::audio_engine::install(&engine, &downloads.cancel, &mut progress)?;
-                }
-                if !wanted.files.is_empty() {
-                    fetch::download(
-                        &wanted.hub,
-                        &wanted.files,
+            let result = wanted(&request).and_then(|wanted| {
+                let work = || {
+                    downloads.status.lock().unwrap().path = Some(wanted.root.clone());
+                    let mut progress = |state: &Progress| {
+                        downloads.status.lock().unwrap().progress = state.clone()
+                    };
+                    if let Some(engine) = wanted.engine()? {
+                        crate::audio_engine::install(&engine, &downloads.cancel, &mut progress)?;
+                    }
+                    if !wanted.files.is_empty() {
+                        fetch::download(
+                            &wanted.hub,
+                            &wanted.files,
+                            &wanted.root,
+                            &downloads.cancel,
+                            &mut progress,
+                        )?;
+                    }
+                    let token = wanted.hub.token.clone();
+                    for model in &wanted.audio {
+                        model.install(token.clone(), &downloads.cancel, &mut progress)?;
+                    }
+                    for package in &wanted.packages {
+                        package.install(token.clone(), &downloads.cancel, &mut progress)?;
+                    }
+                    wanted
+                        .pictures
+                        .install(&wanted.root, &downloads.cancel, &mut progress)?;
+                    let saved = acemusic::settings::read();
+                    for (key, video) in [("picture_model", false), ("video_model", true)] {
+                        if let Some(id) = wanted.pictures.preferred(saved[key].as_str(), video) {
+                            acemusic::settings::merge(&json!({key: id}))?;
+                        }
+                    }
+                    for id in &wanted.writers {
+                        acemusic::llama::install(
+                            id,
+                            &wanted.root,
+                            &downloads.cancel,
+                            &mut progress,
+                        )?;
+                    }
+                    if let Some(id) = acemusic::llama::preferred(&wanted.writers) {
+                        acemusic::language::remember(acemusic::language::OWN, id)?;
+                    }
+                    if wanted.audio.iter().any(|model| model.sings())
+                        || wanted.packages.iter().any(|package| package.sings())
+                    {
+                        acemusic::runtime::add_singing(|line| {
+                            downloads.status.lock().unwrap().installing = Some(line.to_owned());
+                        })?;
+                    }
+                    wanted.extra.setup(
                         &wanted.root,
+                        token,
                         &downloads.cancel,
                         &mut progress,
-                    )?;
-                }
-                // A token entered for ModelScope is never sent to Hugging Face.
-                let token = if wanted.hub.source == Source::HuggingFace {
-                    wanted.hub.token
-                } else {
-                    None
+                        |line| {
+                            downloads.status.lock().unwrap().installing = Some(line.to_owned());
+                        },
+                    )
                 };
-                for model in &wanted.audio {
-                    model.install(token.clone(), &downloads.cancel, &mut progress)?;
-                }
-                for package in &wanted.packages {
-                    package.install(token.clone(), &downloads.cancel, &mut progress)?;
-                }
-                wanted
-                    .pictures
-                    .install(&wanted.root, &downloads.cancel, &mut progress)?;
-                let saved = acemusic::settings::read();
-                for (key, video) in [("picture_model", false), ("video_model", true)] {
-                    if let Some(id) = wanted.pictures.preferred(saved[key].as_str(), video) {
-                        acemusic::settings::merge(&json!({key: id}))?;
-                    }
-                }
-                if wanted.audio.iter().any(|model| model.sings())
-                    || wanted.packages.iter().any(|package| package.sings())
-                {
-                    acemusic::runtime::add_singing(|line| {
-                        downloads.status.lock().unwrap().installing = Some(line.to_owned());
+                freeing_models(work, || {
+                    release(&mut |text| {
+                        downloads.status.lock().unwrap().installing = Some(text.to_owned());
                     })?;
-                }
-                wanted.extra.setup(
-                    &wanted.root,
-                    token,
-                    &downloads.cancel,
-                    &mut progress,
-                    |line| {
-                        downloads.status.lock().unwrap().installing = Some(line.to_owned());
-                    },
-                )
+                    downloads.status.lock().unwrap().installing = None;
+                    Ok(())
+                })
             });
             let mut status = downloads.status.lock().unwrap();
             status.running = false;
@@ -426,49 +461,38 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_song_in_progress_is_reported_and_the_download_does_not_finish() {
-        let downloads = Arc::new(Downloads::default());
-        let request = Request {
-            path: "unused".into(),
-            precision: None,
-            source: "huggingface".into(),
-            token: None,
-            sheetsage2: false,
-            audio_encoder: true,
-            addons_only: true,
-            yue2: false,
-            audiocpp: vec![],
-            pictures: vec![],
-            step10: false,
-            step_lm: None,
-            step_dit: None,
-            step_vae: None,
-        };
-        downloads.start(request, |_announce| {
-            anyhow::bail!(
-                "A song is being generated or is waiting. Let it finish, or stop the service from the page, then download again."
-            )
-        });
-        let started = std::time::Instant::now();
-        let status = loop {
-            let status = downloads.status.lock().unwrap().clone();
-            if !status.running {
-                break status;
-            }
-            assert!(
-                started.elapsed().as_secs() < 5,
-                "download thread did not finish"
-            );
-            std::thread::sleep(std::time::Duration::from_millis(20));
-        };
-        assert!(!status.done);
-        assert!(!status.stopped);
-        let message = status.error.unwrap()["message"]
-            .as_str()
-            .unwrap()
-            .to_owned();
-        assert!(message.contains("being generated"), "{message}");
-        assert!(status.installing.is_none());
+    fn the_service_is_stopped_only_when_it_holds_a_file_to_be_replaced() {
+        use anyhow::Context as _;
+        let held = || Err(anyhow::Error::new(fetch::ModelsInUse)).context("Preparing the encoder");
+        let mut tries = 0;
+        let mut released = false;
+        let result = freeing_models(
+            || {
+                tries += 1;
+                if tries == 1 { held() } else { Ok(()) }
+            },
+            || {
+                released = true;
+                Ok(())
+            },
+        );
+        assert!(result.is_ok() && released);
+        assert_eq!(tries, 2);
+
+        // Nothing in the way, or another fault: the service goes on.
+        let kept = || panic!("the service was stopped");
+        freeing_models(|| Ok(()), kept).unwrap();
+        assert!(freeing_models(|| anyhow::bail!("no space left"), kept).is_err());
+
+        // A song in progress keeps the service, and the page is told why.
+        let error = freeing_models(held, || anyhow::bail!("A song is being generated"));
+        let shown = failure(&error.unwrap_err());
+        assert!(
+            shown["message"]
+                .as_str()
+                .unwrap()
+                .contains("being generated")
+        );
     }
 
     #[test]
@@ -534,6 +558,35 @@ mod tests {
         assert_eq!(offered["bytes"], offered["remaining_bytes"]);
         let model = acemusic::pictures::model("flux2-klein").unwrap();
         assert_eq!(offered["bytes"].as_u64().unwrap() > model.size(), engine);
+    }
+
+    #[test]
+    fn writing_models_are_offered_with_their_engine_and_without_music_models() {
+        let folder = tempfile::tempdir().unwrap();
+        let request = |writers: &[&str]| -> Request {
+            serde_json::from_value(json!({
+                "path": folder.path(), "source": "auto", "addons_only": true,
+                "sheetsage2": false, "writers": writers,
+            }))
+            .unwrap()
+        };
+        assert!(offer(&request(&["another"])).is_err());
+        let result = offer(&request(&["qwen3.5-4b"]));
+        if let Some(reason) = acemusic::llama::unsupported() {
+            assert_eq!(result.unwrap_err().to_string(), reason);
+            return;
+        }
+        let offered = result.unwrap();
+        let engine = acemusic::llama::engine_bytes().unwrap();
+        let expected = if engine > 0 {
+            json!(["llama.cpp", "qwen3.5-4b"])
+        } else {
+            json!(["qwen3.5-4b"])
+        };
+        assert_eq!(offered["folders"], expected);
+        assert_eq!(offered["bytes"], offered["remaining_bytes"]);
+        let model = acemusic::llama::model("qwen3.5-4b").unwrap();
+        assert_eq!(offered["bytes"], engine + model.size());
     }
 
     #[test]
@@ -633,6 +686,7 @@ mod tests {
             yue2: true,
             audiocpp: vec![],
             pictures: vec![],
+            writers: vec![],
             step10: false,
             step_lm: None,
             step_dit: None,

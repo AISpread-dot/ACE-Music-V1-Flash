@@ -1,7 +1,7 @@
 //! The web page's files, compiled into the program, and a version that changes when any of them does.
 
 /// Every file `static_file` serves.
-const STATIC_PATHS: [&str; 65] = [
+const STATIC_PATHS: [&str; 109] = [
     "/",
     "/app.js",
     "/stage-timeline.js",
@@ -21,13 +21,56 @@ const STATIC_PATHS: [&str; 65] = [
     "/studio-roll.js",
     "/studio-synth.js",
     "/score-worker.js",
+    "/project.js",
+    "/project-edit.js",
+    "/project-beats.js",
+    "/project-joins.js",
+    "/project-pace.js",
+    "/project-pen.js",
+    "/project-compound.js",
+    "/project-hear.js",
+    "/project-recorder.js",
+    "/project-record.js",
+    "/project-captions.js",
+    "/project-keys.js",
+    "/project-reverse.js",
+    "/project-convert.js",
+    "/project-sound.js",
+    "/project-picture.js",
+    "/project-stage.html",
+    "/project-stage.js",
+    "/project-crew.js",
+    "/project-scene.js",
+    "/project-code.js",
+    "/project-text.js",
+    "/project-studio.js",
+    "/project-mixer.js",
+    "/project-effects.js",
+    "/project-lanes.js",
+    "/project-list.js",
+    "/project-make.js",
+    "/project-models.js",
+    "/project-panel.js",
+    "/project-save.js",
+    "/project.css",
+    "/mediabunny.js",
     "/visuals.js",
     "/visuals-tab.js",
     "/report.js",
     "/visuals-song.js",
     "/assistants.js",
+    "/local-ai.js",
+    "/song-words.js",
+    "/song-options.js",
     "/visuals-make.js",
     "/make-video.html",
+    "/mini.html",
+    "/mini.css",
+    "/mini.js",
+    "/desktop-mini.js",
+    "/pets.js",
+    "/pets.css",
+    "/pet-card.css",
     "/visuals-edit.js",
     "/visuals-media.js",
     "/visuals-timeline.js",
@@ -45,6 +88,7 @@ const STATIC_PATHS: [&str; 65] = [
     "/pictures.js",
     "/video-models.js",
     "/providers.js",
+    "/encoder.js",
     "/clip-frames.js",
     "/style-guide.js",
     "/style-guide.jpg",
@@ -172,6 +216,18 @@ pub(super) fn static_file(path: &str) -> Option<(&'static str, &'static [u8])> {
             "text/javascript; charset=utf-8",
             include_bytes!("../../../../web/visuals-song.js"),
         ),
+        "/local-ai.js" => (
+            "text/javascript; charset=utf-8",
+            include_bytes!("../../../../web/local-ai.js"),
+        ),
+        "/song-words.js" => (
+            "text/javascript; charset=utf-8",
+            include_bytes!("../../../../web/song-words.js"),
+        ),
+        "/song-options.js" => (
+            "text/javascript; charset=utf-8",
+            include_bytes!("../../../../web/song-options.js"),
+        ),
         "/assistants.js" => (
             "text/javascript; charset=utf-8",
             include_bytes!("../../../../web/assistants.js"),
@@ -180,9 +236,41 @@ pub(super) fn static_file(path: &str) -> Option<(&'static str, &'static [u8])> {
             "text/javascript; charset=utf-8",
             include_bytes!("../../../../web/visuals-make.js"),
         ),
+        "/mini.html" => (
+            "text/html; charset=utf-8",
+            include_bytes!("../../../../web/mini.html"),
+        ),
+        "/mini.css" => (
+            "text/css; charset=utf-8",
+            include_bytes!("../../../../web/mini.css"),
+        ),
+        "/mini.js" => (
+            "text/javascript; charset=utf-8",
+            include_bytes!("../../../../web/mini.js"),
+        ),
+        "/desktop-mini.js" => (
+            "text/javascript; charset=utf-8",
+            include_bytes!("../../../../web/desktop-mini.js"),
+        ),
+        "/pets.js" => (
+            "text/javascript; charset=utf-8",
+            include_bytes!("../../../../web/pets.js"),
+        ),
+        "/pets.css" => (
+            "text/css; charset=utf-8",
+            include_bytes!("../../../../web/pets.css"),
+        ),
+        "/pet-card.css" => (
+            "text/css; charset=utf-8",
+            include_bytes!("../../../../web/pet-card.css"),
+        ),
         "/make-video.html" => (
             "text/html; charset=utf-8",
             include_bytes!("../../../../web/make-video.html"),
+        ),
+        "/project-stage.html" => (
+            "text/html; charset=utf-8",
+            include_bytes!("../../../../web/project-stage.html"),
         ),
         "/visuals-edit.js" => (
             "text/javascript; charset=utf-8",
@@ -195,6 +283,134 @@ pub(super) fn static_file(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/visuals-timeline.js" => (
             "text/javascript; charset=utf-8",
             include_bytes!("../../../../web/visuals-timeline.js"),
+        ),
+        "/project.js" => (
+            "text/javascript; charset=utf-8",
+            include_bytes!("../../../../web/project.js"),
+        ),
+        "/project-edit.js" => (
+            "text/javascript; charset=utf-8",
+            include_bytes!("../../../../web/project-edit.js"),
+        ),
+        "/project-beats.js" => (
+            "text/javascript; charset=utf-8",
+            include_bytes!("../../../../web/project-beats.js"),
+        ),
+        "/project-joins.js" => (
+            "text/javascript; charset=utf-8",
+            include_bytes!("../../../../web/project-joins.js"),
+        ),
+        "/project-pace.js" => (
+            "text/javascript; charset=utf-8",
+            include_bytes!("../../../../web/project-pace.js"),
+        ),
+        "/project-pen.js" => (
+            "text/javascript; charset=utf-8",
+            include_bytes!("../../../../web/project-pen.js"),
+        ),
+        "/project-compound.js" => (
+            "text/javascript; charset=utf-8",
+            include_bytes!("../../../../web/project-compound.js"),
+        ),
+        "/project-hear.js" => (
+            "text/javascript; charset=utf-8",
+            include_bytes!("../../../../web/project-hear.js"),
+        ),
+        "/project-recorder.js" => (
+            "text/javascript; charset=utf-8",
+            include_bytes!("../../../../web/project-recorder.js"),
+        ),
+        "/project-record.js" => (
+            "text/javascript; charset=utf-8",
+            include_bytes!("../../../../web/project-record.js"),
+        ),
+        "/project-captions.js" => (
+            "text/javascript; charset=utf-8",
+            include_bytes!("../../../../web/project-captions.js"),
+        ),
+        "/project-keys.js" => (
+            "text/javascript; charset=utf-8",
+            include_bytes!("../../../../web/project-keys.js"),
+        ),
+        "/project-reverse.js" => (
+            "text/javascript; charset=utf-8",
+            include_bytes!("../../../../web/project-reverse.js"),
+        ),
+        "/project-convert.js" => (
+            "text/javascript; charset=utf-8",
+            include_bytes!("../../../../web/project-convert.js"),
+        ),
+        "/project-sound.js" => (
+            "text/javascript; charset=utf-8",
+            include_bytes!("../../../../web/project-sound.js"),
+        ),
+        "/project-picture.js" => (
+            "text/javascript; charset=utf-8",
+            include_bytes!("../../../../web/project-picture.js"),
+        ),
+        "/project-stage.js" => (
+            "text/javascript; charset=utf-8",
+            include_bytes!("../../../../web/project-stage.js"),
+        ),
+        "/project-crew.js" => (
+            "text/javascript; charset=utf-8",
+            include_bytes!("../../../../web/project-crew.js"),
+        ),
+        "/project-scene.js" => (
+            "text/javascript; charset=utf-8",
+            include_bytes!("../../../../web/project-scene.js"),
+        ),
+        "/project-code.js" => (
+            "text/javascript; charset=utf-8",
+            include_bytes!("../../../../web/project-code.js"),
+        ),
+        "/project-studio.js" => (
+            "text/javascript; charset=utf-8",
+            include_bytes!("../../../../web/project-studio.js"),
+        ),
+        "/project-mixer.js" => (
+            "text/javascript; charset=utf-8",
+            include_bytes!("../../../../web/project-mixer.js"),
+        ),
+        "/project-text.js" => (
+            "text/javascript; charset=utf-8",
+            include_bytes!("../../../../web/project-text.js"),
+        ),
+        "/project-effects.js" => (
+            "text/javascript; charset=utf-8",
+            include_bytes!("../../../../web/project-effects.js"),
+        ),
+        "/project-lanes.js" => (
+            "text/javascript; charset=utf-8",
+            include_bytes!("../../../../web/project-lanes.js"),
+        ),
+        "/project-list.js" => (
+            "text/javascript; charset=utf-8",
+            include_bytes!("../../../../web/project-list.js"),
+        ),
+        "/project-models.js" => (
+            "text/javascript; charset=utf-8",
+            include_bytes!("../../../../web/project-models.js"),
+        ),
+        "/project-make.js" => (
+            "text/javascript; charset=utf-8",
+            include_bytes!("../../../../web/project-make.js"),
+        ),
+        "/project-panel.js" => (
+            "text/javascript; charset=utf-8",
+            include_bytes!("../../../../web/project-panel.js"),
+        ),
+        "/project-save.js" => (
+            "text/javascript; charset=utf-8",
+            include_bytes!("../../../../web/project-save.js"),
+        ),
+        "/project.css" => (
+            "text/css; charset=utf-8",
+            include_bytes!("../../../../web/project.css"),
+        ),
+        "/mediabunny.js" => (
+            "text/javascript; charset=utf-8",
+            include_bytes!("../../../../web/vendor/mediabunny-read.min.js"),
         ),
         "/visuals.js" => (
             "text/javascript; charset=utf-8",
@@ -251,6 +467,10 @@ pub(super) fn static_file(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/video-models.js" => (
             "text/javascript; charset=utf-8",
             include_bytes!("../../../../web/video-models.js"),
+        ),
+        "/encoder.js" => (
+            "text/javascript; charset=utf-8",
+            include_bytes!("../../../../web/encoder.js"),
         ),
         "/providers.js" => (
             "text/javascript; charset=utf-8",

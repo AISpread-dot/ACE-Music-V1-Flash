@@ -14,6 +14,7 @@
 - [楽譜とカバー](#scores-and-covers)
 - [絵](#pictures)
 - [ミュージックビデオ](#music-videos)
+- [プロジェクト](#projects)
 - [ステム](#stems)
 - [ライブラリ](#library)
 - [プロンプト](#prompts)
@@ -237,7 +238,10 @@ curl -s -X POST $ACE/api/sessions -d '{
 | `reference_id` | テキスト | ACE-Step 1.5 専用です。録音から直接カバーする、オーディオのある完成済みのライブラリの曲の完全な ID です。`score` と `abc` は指定しないでください。 |
 | `score_octaves` | -2〜2 | `score` のボーカル声部をオクターブ単位で移動してから生成します。別の声でカバーするときに使います。`1` で男性の曲を女性が、`-1` でその逆を歌います。曲には移動後の楽譜が保存されます。 |
 | `score_semitones` | -12〜12 | `score` 全体を半音単位で移調してから生成します。調号、すべての音符、コード名が一緒に移動します。男性の曲を女性が歌うときは、4 度か 5 度上げる（5 か 7）ことがよくあります。 |
-| `bpm`, `keyscale`, `timesignature` | 数値、テキスト、テキストまたは数値 | 計画のテンポ、調（`"B♭ major"`）、拍子（`"3/4"`、または 1 小節あたりの拍数。`6` だけなら 6/8）を上書きします。モデルが書く楽譜も同じ値で始まります。 |
+| `voice` | 曲の ID | Flash のみ。この曲の声で歌います。先に声のクリップが必要です（[参照クリップ](#post-apisessionsidreference)）。`lyrics` と `music` が必要で、`score` は受け付けず、`abc` をオンにします。 |
+| `style` | 曲の ID | Flash のみ。この曲のスタイルに従います。先にスタイルのクリップが必要です |
+| `style_slot`、`style_turn` | 真偽値 | スタイルのクリップをプロンプトの参照スロット（既定 `true`）、前のチャットターン（既定 `false`）、または両方で渡します |
+| `bpm`, `keyscale`, `timesignature` | 数値、テキスト、テキストまたは数値 | 計画のテンポ、調（`"B♭ major"`）、拍子（`"3/4"`、または 1 小節あたりの拍数。`6` だけなら 6/8）を上書きします。モデルが書く楽譜も同じ値で始まります。`score` を渡した場合は、その楽譜を指定の `bpm` に変えます。 |
 | `language` | テキスト | 歌唱の言語です。`en` や `ko` のようなコード 1 つで指定し、計画に書き込まれます。 |
 | `plan_caption` | テキスト | モデルが計画に書く説明を置き換える説明です。最大 2048 文字です。音楽トークンと DiT はこの説明に従い、`metadata.condition.caption_source` は `given` になります。`N/A` のような仮の値や、`</think>` のようなモデル用のマーカーは拒否されます。 |
 | `plan_caption_prompt` | ブール値 | `true` にすると、計画の後、楽譜と音楽の段階でも `caption` の代わりに `plan_caption` を読みます。`plan_caption` が必要です。説明、歌詞、それらの見出しは合わせて 4096 文字以内にしてください。デフォルトは `false` です。 |
@@ -383,6 +387,16 @@ ffplay -f f32le -ar 48000 -ch_layout stereo first-10s.f32
 
 新しい曲のオブジェクトを返します。その曲の `fork` イベントには、元の曲と実際のカット位置が示されます。
 
+### `POST /api/sessions/{id}/reference`
+
+完成した曲から、新しい曲の `voice` または `style` に使うクリップを作ります。同じパスへの `GET` は既存のクリップを返します。
+
+```json
+{"kind": "voice", "start": 48, "lyrics": "the words sung in the clip"}
+```
+
+`kind` は `voice` か `style` です。`start` がなければサービスが部分を選びます。声には分離済みのボーカルと歌詞が必要です。歌詞は `lyrics`、またはボーカルの認識結果から取ります。応答には `start`、`end`、`seconds`（エンコードの所要時間）が入り、声の場合は `lyrics` も入ります。足りないものがあると、理由とともにステータス 400 を返します。
+
 <a id="scores-and-covers"></a>
 
 ## 楽譜とカバー
@@ -428,6 +442,8 @@ curl -s -X POST $ACE/api/sessions -d "$(jq -n --arg abc "$ABC" \
 | `GET /api/pictures` | `models`（`id`、`name`、`license`、`size`、`download`：残りのダウンロードバイト数、`installed`。動画モデルには `width`、`height`、`seconds` を持つ `video` もあります。`online`（true なら[オンラインプロバイダー](APP.md#video-models-of-an-online-service)のモデル。使われる `provider`、最後の画像を指定できるかを示す `last`、`video` の中に選べる長さ `lengths` も付きます））、`providers`（それぞれの `models`、キーの有無 `key`、優先して使うかを示す `preferred`。キーそのものは返しません）、`problems`（使えない自作レシピとその理由）、`styles`、選択中の `model` と `video_model`、進捗付きの `install`、インストール済みエンジンの `versions`、使用中の `version`、推奨の `recommended_version`、`supported`、エンジンがない場合はその理由 `reason` |
 | `GET /api/pictures/versions` | このコンピューター向けに公開された最新のエンジン：`version`、`published`、`size`、`installed`。GitHub に問い合わせます |
 | `POST /api/pictures` `{"install": ID}`, `{"install_version": VERSION}`, `{"cancel": true}`, `{"model": ID}`, `{"version": VERSION}`, `{"provider": ID, "key": KEY}` | モデルまたはエンジンのバージョンのダウンロード、その中止、インストール済みのものの選択、プロバイダーのキーの保存（空のキーで削除）。`{"provider": ID, "prefer": true}` でそのプロバイダーを優先します |
+| `GET /api/encoder` | アップロードした曲に使う音声エンコーダー：`installed`、`download`（残りのダウンロードバイト数）、`install`（ダウンロードの `status`：`running`、`complete`、`cancelled`、`failed` のいずれか、`error`、`bytes`、`bytes_done`） |
+| `POST /api/encoder` `{"install": true}`, `{"cancel": true}` | そのダウンロードを開始または中止します。その間もサービスは動作し続けます |
 | `GET /api/sessions/{id}/pictures` | 曲の `pictures`（新しい順）、`used`、提案 `suggestion`（`style`、`scene`）、`status`（`idle`、`waiting`、`drawing`）と `done`、`total`、`progress`。`error` は前回失敗した理由です。`?turn=N` で別の場面を提案します |
 | `POST /api/sessions/{id}/pictures` `{"style", "scene", "count", "shape", "model", "seed", "kind", "from", "last", "seconds", "look"}` | 描画を始めます。どのフィールドも省略できます。`count` は 1〜8、`shape` は `square`、`wide`、`tall` です。`"kind": "video"` では動画モデルがクリップを作ります。このコンピューターでは WebM、オンラインでは MP4 です。`from` は最初の画像の一覧、`last` は最後の画像で、曲の絵の名前か `data:image/jpeg;base64,` のアドレスを渡します。`seconds` はモデルの `lengths` の 1 つです。`style` のない `scene` はそのまま使われます。`look` は見た目だけを書くもので、場面は曲から選ばれます |
 | `POST /api/sessions/{id}/pictures/{name}/use`, `/delete` | 絵を曲のジャケットにする、または削除する |
@@ -452,6 +468,34 @@ curl -s -X POST $ACE/api/sessions -d "$(jq -n --arg abc "$ABC" \
 | `GET /api/sessions/{id}/video/edit` | `{"edit": …}`。ページで編集した内容で、ない場合は `null`。`POST` で保存します |
 | `POST /api/sessions/{id}/video/media?file=NAME&at=N` | 動画に使う画像や動画を、動画本体と同じように分割して追加します。`finish=N` で完了、`cancel=1` で中止、`remove=1` で削除します |
 | `GET /api/sessions/{id}/video/media` | 追加したファイルの一覧。`?file=NAME` を付けるとその 1 つを返します |
+
+<a id="projects"></a>
+
+## プロジェクト
+
+[編集](APP.md#the-editor)画面のプロジェクトです。`ops` の時刻は秒、`project` の中の時刻は 48 kHz のサンプル数です。変更する側は `by` に名前を入れます。
+
+| リクエスト | 結果 |
+| --- | --- |
+| `GET /api/projects` | プロジェクトの一覧。最後に変更したものが先頭です。`id`、`name`、`revision`、`updated`、`width`、`height`、`length`（サンプル数）、`clips`（数）、`film`（ミュージックビデオの元の曲） |
+| `POST /api/projects` `{"project", "film"}` | 全体の内容からプロジェクトを作ります。`id`、`revision`、`project` を返します |
+| `GET /api/projects/{id}` | トラックとクリップを含む `project` と `revision` |
+| `GET /api/projects/{id}/outline` | エージェント向けの要約。トラック、クリップ、`length`（秒）、`files`、`revision`、作業中の `agents`、`making` |
+| `POST /api/projects/{id}/edits` `{"ops", "by", "note", "base", "doing", "dry_run", "request"}` | 操作をすべて実行するか、何も変えません。`base` は判断のもとにしたリビジョンです。`dry_run` では何も変えません。同じ `request` は 2 回送っても 1 回だけ実行します。`revision`、`changed`、`removed`、`made`、`notes` を返します。その後にほかの誰かが同じクリップを変えていた場合は、`conflicts` と `now` を付けて 409 を返します |
+| `POST /api/projects/{id}` `{"base", "by", "note", "set", "tracks", "order", "clips"}` | ページが送る内容です。新しいトラックやクリップ、変わったものを ID ごとに送り、消えたものは `null` にします。衝突時は上と同じく 409 と `conflicts` を返します |
+| `POST /api/projects/{id}/undo` `{"by", "revision"}` | `by` の最後の変更、または `revision` の変更を取り消します |
+| `GET /api/projects/{id}/changes?since=N` | リビジョン N より後の `changes`（それぞれ `by` と `note` 付き）と、`revision`、`agents`、`making` |
+| `POST /api/projects/{id}/agents` `{"by", "doing"}` | 誰が何をしているかを伝えます。`doing` を空にすると退出します。`GET` は一覧を返します |
+| `GET /api/projects/{id}/make` | ここで生成できるもの（`speech`、`sound`、`music`、`picture`、`video` とそのモデル）と `jobs` |
+| `POST /api/projects/{id}/make` `{"items", "by", "paid"}` | 1〜40 個のクリップを生成し、それぞれの位置に置きます。すぐに `clips`（ID）を返すので、`making` で進み具合を確認します。`paid` がないとオンラインモデルは拒否されます。`{"cancel": CLIP}` で 1 つを止めます |
+| `GET /api/projects/{id}/look?at=1,2.5` | 動画のフレームを 1 枚の JPEG に並べます。`at` の時刻（最大 48）か、`from` から `to` までの `count` 枚です。`width` は 1 枚ごとの幅です |
+| `POST /api/projects/{id}/export` `{"quality", "from", "to"}` | 動画を書き出します。`quality` は 720、1080、2160 です。`GET` は進み具合を返します。`done`（0〜1）、`finished`（バイト数）、`error` のいずれかです |
+| `GET /api/projects/{id}/film` | 書き出した MP4 |
+| `POST /api/projects/{id}/media?file=NAME&at=N` | ファイルを最大 16 MiB ずつ保存します。`finish=N` で完了します。NAME は 32 桁の 16 進数と拡張子です。`GET` はファイルを返します |
+| `POST /api/projects/{id}/files` `{"file", "name"}` | 保存したファイルを、元の名前 `name` でプロジェクトに登録します。`GET` は一覧を返します |
+| `POST /api/projects/{id}/delete` `{}` | プロジェクトとそのファイルを削除します |
+
+`edits` の操作と `make` の項目は[エージェントスキル](../skills/acemusic/guide.md#edit-a-film-on-many-tracks)で説明しています。`look`、`export`、動画や音声の追加には、サービスのコンピューターに Chrome、Edge、Chromium、Brave のいずれかが必要です。
 
 <a id="stems"></a>
 
@@ -627,9 +671,15 @@ curl -s -X POST $ACE/api/library/upload -H 'X-Filename: original.flac' --data-bi
 
 <a id="get-apidesktop-and-post-apidesktop"></a>
 
+### `GET /api/downloads` と `POST /api/downloads`
+
+`{"source": "auto"}`：モデル、エンジン、パッケージのダウンロード元です。`auto`、`official`、`mirror` のいずれかです。[ダウンロード元](INSTALL.md#download-sources)をご覧ください。保存してもサービスは再起動しません。
+
 ### `GET /api/desktop` と `POST /api/desktop`
 
-`{"close_to_tray": true}` は、デスクトップウィンドウを閉じたときにトレイに格納するかどうかを指定します。この設定を保存してもサービスは再起動しません。
+デスクトップクライアントのウィンドウを最小化または閉じたときに表示するものと、このコンピューターのペットです。`{"minimized": "pet", "pet": {"id": "cat", "shiny": false, "look": {"size": "s", "colour": "mint", "pattern": "dots", "wear": "bow"}, "number": "7F3K-92QD", "born": "2026-12-28T04:00:00+00:00", "left": 2}}`。`minimized` は `pet`、`player`、`none` のいずれかです。最初のペットが孵化するまで `pet` は null です。`left` は、あと何回引き直せるかを示します。
+
+`POST` には `minimized`、または `id`、`shiny`、`look` を含む `pet` を渡します。`pet` を渡すと抽選 1 回として数えます。番号と誕生日はサービスが付け、4 回目は拒否します。保存してもサービスは再起動しません。
 
 <a id="get-apiupdate-and-post-apiupdate"></a>
 
@@ -648,6 +698,8 @@ curl -s -X POST $ACE/api/library/upload -H 'X-Filename: original.flac' --data-bi
 | リクエスト | 結果 |
 | --- | --- |
 | `GET /api/assistants` | このコンピューターで見つかったアシスタント：`id`、`name`、`connected`。`POST {"id": "claude", "connect": true}` でスキルを追加し、`false` で取り除きます |
+| `GET /api/language` | このコンピューターの言語モデル：`servers` とその `models`、選択中の `chosen`、ダウンロードできる作詞モデルの `library`、進行中のダウンロード `pull`。`POST {"server", "model"}` で選択、`{"address"}` で OpenAI 互換サーバーを追加、`{"pull"}` で `library` のモデルを ID でダウンロード、`{"stop": true}` で中止します |
+| `GET /api/assistant?place=` | ページ自身のアシスタントとの会話：`state`、`messages`、`draft`、`error`、`revision`。`place` は空ならページ、プロジェクト ID ならエディター、`write` なら曲の入力欄です。`since=REVISION` を付けると、新しい内容がない間は状態だけを返します。`POST {"place", "text"}` で話しかけ、`{"agree"}` で支払いの確認に答え、`{"stop": true}` で止め、`{"clear": true}` で消します。`write` では、`want` に `caption`、`description`（英語の説明）、`lyrics` を指定できます。省くと、説明、`---` だけの行、歌詞の順に返します。`caption`、`lyrics`、`instrumental` は入力欄の今の内容です |
 
 <a id="performance-profile"></a>
 

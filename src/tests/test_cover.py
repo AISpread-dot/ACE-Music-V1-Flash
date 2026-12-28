@@ -37,8 +37,67 @@ class CoverTest(unittest.TestCase):
         # Values the request gives itself win over the score's header.
         options = validate_options({"caption": "folk", "score": SCORE, "bpm": 96})
         self.assertEqual(options["bpm"], 96.0)
+        self.assertIn("\nQ:1/4=96\n", options["score"])
+        self.assertEqual(validate_options(options)["score"], options["score"])
         with self.assertRaises(ValueError):
             validate_options({"caption": "folk", "score": "X:1\nT:\n"})
+
+    def test_every_tempo_of_a_score_moves_with_the_first(self):
+        # Issue 319: the plan had the asked tempo and the music followed the score's.
+        from acemusic.options import with_tempo
+
+        score = "X:1\nM:6/8\nQ:3/8=60\nK:C\nCDE FGA|[Q:3/8=80]CDE FGA|\n"
+        moved = with_tempo(score, 45)
+        self.assertEqual(moved, score.replace("=60", "=30").replace("=80", "=40"))
+        self.assertEqual(score_metas(moved)["bpm"], 45)
+        self.assertEqual(with_tempo("X:1\nM:4/4\nK:C\nCDEF|\n", 88), "X:1\nM:4/4\nQ:1/4=88\nK:C\nCDEF|\n")
+        self.assertEqual(with_tempo("Q:Allegro\nK:C\nC|\n", 88), "Q:Allegro\nK:C\nC|\n")
+
+    def test_a_remix_has_its_own_tempo_and_chords(self):
+        options = validate_options({"caption": "house", "score": SCORE, "score_bpm": 150, "duration": 60, "bpm": 90})
+        self.assertIn("Q:1/4=150\n", options["score"])
+        self.assertEqual((options["bpm"], options["duration"]), (150, 48))
+        self.assertNotIn("score_bpm", options)
+        # 120 to 65: the melody goes at 130, counted in bars of half as many beats.
+        options = validate_options({"caption": "trap", "score": SCORE, "score_bpm": 65, "duration": 65})
+        for line in ("M:2/4", "L:1/32", "Q:1/4=65"):
+            self.assertIn(line + "\n", options["score"])
+        self.assertEqual((options["timesignature"], options["duration"]), ("2", 60))
+        # Drum and bass at 174 from a rock song counted at 74.
+        slow = SCORE.replace("M:4/4", "M:2/4").replace("L:1/16", "L:1/32").replace("=120", "=74")
+        options = validate_options({"caption": "drum and bass", "score": slow, "score_bpm": 174, "duration": 60})
+        for line in ("M:4/4", "L:1/16", "Q:1/4=174"):
+            self.assertIn(line + "\n", options["score"])
+        self.assertAlmostEqual(options["duration"], 60 * 74 / 87, delta=0.01)
+        # Bars of four beats cannot be counted twice as long: the tempo is halved instead.
+        slow = SCORE.replace("=120", "=74")
+        self.assertEqual(validate_options({"caption": "a", "score": slow, "score_bpm": 174})["bpm"], 87)
+
+        free = validate_options({"caption": "house", "score": SCORE, "score_chords": False})["score"]
+        self.assertIn("\nB2c2c2c2c4E2F2-|F2d4d6z4|", free)
+        self.assertIn('name="Vocal Melody"', free)
+        # A speed changes the tempo by exactly that much.
+        options = validate_options({"caption": "house", "score": SCORE, "score_speed": 1.5, "duration": 60})
+        self.assertIn("Q:1/4=180\n", options["score"])
+        self.assertEqual((options["bpm"], options["duration"]), (180, 40))
+        options = validate_options({"caption": "house", "score": SCORE, "score_speed": 0.5, "duration": 60})
+        self.assertEqual((options["bpm"], options["duration"]), (60, 120))
+        self.assertNotIn("score_speed", options)
+        # A tempo change inside the score moves with the first tempo.
+        changing = SCORE.replace('|"Eb"F2d4', '|[Q:1/4=80]"Eb"F2d4', 1)
+        self.assertNotEqual(changing, SCORE)
+        for asked, first, later in (({"score_speed": 1.5}, 180, 120), ({"score_bpm": 150}, 150, 100)):
+            moved = validate_options({"caption": "house", "score": changing, **asked})["score"]
+            self.assertIn(f"Q:1/4={first}\n", moved)
+            self.assertIn(f"[Q:1/4={later}]", moved)
+        for bad in (
+            {"score_speed": 3},
+            {"score_speed": 1.2, "score_bpm": 120},
+            {"score_bpm": 10},
+            {"score_bpm": 120, "score": SCORE.replace("Q:1/4=120\n", "")},
+        ):
+            with self.assertRaises(ValueError):
+                validate_options({"caption": "house", "score": SCORE, **bad})
 
     def test_vocal_octave_shift(self):
         from acemusic.cover.transpose import shift_vocal, vocal_voice

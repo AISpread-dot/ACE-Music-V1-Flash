@@ -381,10 +381,12 @@ fn install_sheetsage2(models: &Path, progress: &mut impl FnMut(&str)) -> Result<
     if marker.is_file() && python.is_file() && probe(progress).is_ok() {
         return Ok(());
     }
-    let uv = runtime::find_uv(&runtime::root(), progress)?;
+    let runtime_root = runtime::root();
+    let uv = runtime::find_uv(&runtime_root, progress)?;
     if !python.is_file() {
         let mut create = Command::new(&uv);
         runtime::isolate(&mut create);
+        runtime::configure_uv_cache(&mut create, &runtime_root);
         #[cfg(target_os = "macos")]
         crate::fetch::mac_proxy::installer(&mut create);
         create.args(["venv", "--no-project", "--python", "3.11"]);
@@ -393,10 +395,12 @@ fn install_sheetsage2(models: &Path, progress: &mut impl FnMut(&str)) -> Result<
             create.arg("--managed-python");
         }
         create.arg(&venv);
+        runtime::python_mirror(&mut create, 0);
         runtime::run(&mut create, progress)?;
     }
     let mut pip = Command::new(&uv);
     runtime::isolate(&mut pip);
+    runtime::configure_uv_cache(&mut pip, &runtime_root);
     #[cfg(target_os = "macos")]
     crate::fetch::mac_proxy::installer(&mut pip);
     pip.args(["pip", "install", "--python"]).arg(&python);
@@ -408,6 +412,7 @@ fn install_sheetsage2(models: &Path, progress: &mut impl FnMut(&str)) -> Result<
     if !cfg!(target_os = "macos") && std::env::var_os("UV_TORCH_BACKEND").is_none() {
         pip.args(["--torch-backend", "auto"]);
     }
+    runtime::package_mirror(&mut pip);
     runtime::run(&mut pip, progress)?;
     probe(progress)?;
     fs::write(marker, "ready")?;

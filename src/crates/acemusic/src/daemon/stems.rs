@@ -206,7 +206,7 @@ fn start(app: &Arc<App>, id: &str, directory: &Path, data: &Value) -> Result<Val
         }
         running.insert(id.to_owned(), false);
     }
-    app.pictures.make_way();
+    app.make_way();
     let mut record = json!({
         "status": "running",
         "model": model,
@@ -330,6 +330,7 @@ fn score(app: &App, id: &str, directory: &Path, name: &str, transcribe: bool) ->
         bail!("Install SheetSage2 first");
     }
     let job = app.store.lock().unwrap().get(id)?;
+    app.writer.make_way();
     let _held = app.pictures.hold();
     let result = app.engine().call(
         "score",
@@ -662,7 +663,7 @@ fn run_task(
         }
         running.insert(id.to_owned(), false);
     }
-    app.pictures.make_way();
+    app.make_way();
     let mut saved = record.clone();
     saved["job"] = job.clone();
     if let Err(error) = write_json(&directory.join(STATE), &saved) {
@@ -799,6 +800,21 @@ fn heard_lyrics(directory: &Path, track: &str) -> Option<String> {
         .collect::<Vec<_>>()
         .join("\n");
     (!lines.is_empty()).then_some(lines)
+}
+
+/// The separated vocal of a song as a track the executor can read, and its transcribed words.
+pub(super) fn voice(id: &str, directory: &Path) -> Result<(Value, Value)> {
+    let record = read_state(directory);
+    let name = record["stems"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|stem| !stem["derived"].is_object())
+        .filter_map(|stem| stem["name"].as_str())
+        .find(|name| vocal(&record, name))
+        .context("Separate this song first: its vocal track is the voice")?;
+    let heard = lyrics(directory, name).unwrap_or(Value::Null);
+    Ok((source(id, &record, name)?, heard))
 }
 
 /// The notes a transcription model wrote for one track.
@@ -953,6 +969,30 @@ fn save(app: &App, id: &str, directory: &Path, data: &Value) -> Result<Value> {
             "samples": source_job.samples,
         }),
     )
+}
+
+/// The address of one stem of a song, and how loud it is played beside the others.
+pub(super) fn playable(app: &App, id: &str, name: &str) -> Result<(String, f64)> {
+    let state = state(app, id, &app.root.join(id));
+    let none = Vec::new();
+    let stems = state["stems"].as_array().unwrap_or(&none);
+    let found = stems.iter().find(|stem| stem["name"] == name);
+    let Some(url) = found.and_then(|stem| stem["url"].as_str()) else {
+        let names: Vec<&str> = stems
+            .iter()
+            .filter_map(|stem| stem["name"].as_str())
+            .collect();
+        bail!(
+            "This song has no stem '{name}'{}",
+            if names.is_empty() {
+                "; separate it first".to_owned()
+            } else {
+                format!("; it has {}", names.join(", "))
+            }
+        );
+    };
+    let scale = state["scale"].as_f64().filter(|scale| *scale > 0.0);
+    Ok((url.to_owned(), 1.0 / scale.unwrap_or(1.0)))
 }
 
 /// `/api/sessions/{id}/stems...` for a song in the library.

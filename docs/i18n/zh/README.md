@@ -3,6 +3,7 @@
 <h3 align="center">Loop Is All You Need for SOTA Music Generation</h3>
 <p align="center">
     <a href="https://acemusic.ai"><img src="https://img.shields.io/badge/ACE%20Music-acemusic.ai-111111" alt="ACE Music"></a>
+    <a href="https://arxiv.org/abs/2612.40640"><img src="https://img.shields.io/badge/arXiv-2612.40640-B31B1B?logo=arxiv&logoColor=white" alt="论文"></a>
     <a href="https://huggingface.co/ACE-Music/ACE-Music-V1-Flash"><img src="https://img.shields.io/badge/Hugging%20Face-model-FFD21E?logo=huggingface&logoColor=black" alt="Hugging Face"></a>
     <a href="https://huggingface.co/spaces/ACE-Music/ACE-Music-V1-Flash"><img src="https://img.shields.io/badge/Hugging%20Face-Space-FFD21E?logo=huggingface&logoColor=black" alt="Hugging Face Space"></a>
     <a href="https://modelscope.cn/models/acemusic/ACE-Music-V1-Flash"><img src="https://img.shields.io/badge/ModelScope-model-624AFF?logo=modelscope&logoColor=white" alt="ModelScope"></a>
@@ -33,7 +34,7 @@
 </p>
 
 <p align="center">
-  <a href="docs/APP.md#the-studio"><img src="../../images/studio-page.png" alt="分轨工作室：一首歌拆成的分轨排在同一条时间线上，下方钢琴卷帘打开了贝斯的音符" width="32%"></a>
+  <a href="docs/APP.md#the-studio"><img src="../../images/editor-stems.jpg" alt="剪辑页面里拆开的一首歌：上方是画面，每条分轨各占一轨，下方是人声的音符和歌词" width="32%"></a>
   <a href="docs/APP.md#spin-new-songs-one-after-another"><img src="../../images/spin.webp" alt="Spin：选一张唱片开始，加入 City Pop 和萨克斯，下一首就跟着变" width="32%"></a>
   <a href="docs/APP.md#music-videos"><img src="../../images/music-video.webp" alt="同一支音乐视频里的几个场景，都根据这首歌绘制" width="32%"></a>
 </p>
@@ -56,6 +57,7 @@
 - 📻 **Spin。** 一首接一首地写新歌，边听边改曲风、乐器、氛围、人声或歌词。见 [Spin 说明](docs/APP.md#spin-new-songs-one-after-another)。
 - 🖼️ **封面。** 用 39 个图像模型中的任意一个，在自己的电脑上为歌曲画封面。见[封面](docs/APP.md#artwork)。
 - 🎬 **音乐视频。** 41 个主题，画面根据歌曲本身绘制，也可以用本机或在线服务的视频模型生成片段，可保存为 16:9、9:16 或 1:1 的 MP4。见[音乐视频](docs/APP.md#music-videos)。
+- 🎞️ **一个编辑器，全都能做。** 歌曲、分轨、语音、音效、视频、图片和文字放在同一条时间线上，轨道数量不限；模型可以直接在时间线上生成素材，AI 助手也能一起剪。见[剪辑](docs/APP.md#the-editor)。
 - 🎛️ **Plan · JSON** 生成音频前可先预览 Plan，修改描述、语言、速度、调性、拍号和时长。也可以把创作参数保存为 JSON，之后再导入。
 - 🧰 **一个程序，多种用法。** `acemusic` 既是桌面应用、网页和命令行工具，也提供带 HTTP API 的后台服务和智能体技能。
 
@@ -184,7 +186,7 @@ npx skills add ACE-Music/ACE-Music-V1-Flash
 
 在 Claude Code 中：先运行 `/plugin marketplace add ACE-Music/ACE-Music-V1-Flash`，再运行 `/plugin install acemusic@acemusic`。在 Gemini 中：运行 `gemini skills install https://github.com/ACE-Music/ACE-Music-V1-Flash.git --path skills/acemusic`。
 
-在应用里，打开 **设置** › **AI 助手**，点一下就能为 ChatGPT、Claude、Cursor 和 Gemini CLI 装好。
+在应用里，打开 **设置** › **AI 助手**，点一下就能为 ChatGPT、Claude、Cursor 和 Gemini CLI 装好。页面还能用你电脑上的语言模型[写歌词和描述](docs/APP.md#write-lyrics-and-descriptions)，剪辑里的助手也使用它。
 
 <a id="docs"></a>
 
@@ -223,12 +225,14 @@ npx skills add ACE-Music/ACE-Music-V1-Flash
 如果 Flash 对你的工作有帮助，请引用：
 
 ```BibTeX
-@misc{acemusic2026flash,
+@misc{gong2026acemusicv1flash,
 	title={ACE Music v1 Flash: Loop Is All You Need for SOTA Music Generation},
-	author={Junmin Gong, Yulin Song, Wenxiao Zhao, Sen Wang, Shengyuan Xu, Jing Guo, Ruibin Yuan, Junyan Jiang},
-	howpublished={\url{https://github.com/ACE-Music/ACE-Music-V1-Flash}},
+	author={Junmin Gong and Junyan Jiang and Shengyuan Xu and Sen Wang and Yulin Song and Wenxiao Zhao and Jing Guo and Ruibin Yuan},
 	year={2026},
-	note={GitHub repository}
+	eprint={2612.40640},
+	archivePrefix={arXiv},
+	primaryClass={cs.SD},
+	url={https://arxiv.org/abs/2612.40640}
 }
 ```
 

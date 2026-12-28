@@ -163,7 +163,7 @@ acemusic download --sheetsage2
 acemusic setup --sheetsage2
 ```
 
-YuE2 は、曲全体をレンダリングしてから再生します。メロディーとコード、メロディーのみ、ABC を使わない直接生成から選べます。テンポ、調、拍子は説明に含めてください。
+YuE2 は、曲全体をレンダリングしてから再生します。グラフィックスカードで動かすには 8 GB のメモリが必要です。12 GB 未満では 2 つのモデルが交互に GPU を使い、待機中のモデルはコンピューターのメモリに置かれます。約 7 GB を空けておいてください。メロディーとコード、メロディーのみ、ABC を使わない直接生成から選べます。テンポ、調、拍子は説明に含めてください。
 
 ```sh
 acemusic setup --model yue2
@@ -225,6 +225,22 @@ MLX と PyTorch/vLLM では、`--target`、`--drafter`、`--dit`、`--decoder` �
 | `gguf/` | C++ バックエンド用に変換したファイル |
 
 Apple silicon では、MLX が `drafter/` の完全なモデルを使います。NVIDIA では、デフォルトの vLLM 構成は言語モデルだけで曲を生成します。オプションの推測デコードを有効にするには、`acemusic setup --with-drafter` を実行してください。セットアップは、完全なドラフトモデルから音楽用の語彙をローカルで準備し、次回サービスが自動起動するときに、対応する言語モデルで使えるようにします。検証済みのリリースでは、対象の言語モデルの精度に対応する BF16 ドラフトモデルを `drafter/` に用意しています。
+
+<a id="download-sources"></a>
+
+### ダウンロード元
+
+ネットワークによっては、Hugging Face や GitHub に接続できない、または非常に遅いことがあります。ACE Music はダウンロードの開始時に公式の配布元とミラーを同時に試し、公式が正常に応答すれば公式を使います。途中で切断された場合、リクエスト過多で拒否された場合、速度が 256 KB/s を下回り続ける場合は、別の配布元で続きから再開します。**ミラー**を選ぶとミラーを優先し、**公式**を選ぶとミラーには接続しません。セットアップ、または**設定 → 一般 → ダウンロード元**で選べます。コマンドでは `ACEMUSIC_DOWNLOAD_SOURCE=auto|official|mirror` で指定します。
+
+| 内容 | 公式 | ミラー |
+| --- | --- | --- |
+| ACE Music V1 Flash | Hugging Face | ModelScope、hf-mirror.com |
+| その他のモデル | Hugging Face | hf-mirror.com |
+| llama.cpp、stable-diffusion.cpp、audio.cpp、uv、Python、アプリの更新 | GitHub | gh-proxy.com、ghproxy.net |
+| Python パッケージ | PyPI | Alibaba Cloud、清華大学 |
+| Windows 用 PyTorch | download.pytorch.org | Alibaba Cloud、南京大学 |
+
+どこから取得しても、ファイルは公開されているチェックサムと照合し、アプリの更新は署名も確認します。アクセストークンは発行元のハブにだけ送るため、プライベートリポジトリには公式の配布元が必要です。システムのプロキシと `HTTPS_PROXY` が使われ、`HF_ENDPOINT` で独自の Hugging Face ミラーを指定できます。AMD GPU 用の ROCm パッケージにはミラーがありません。
 
 ## LoRA
 

@@ -89,7 +89,7 @@ acemusic download --models /path/to/models --source modelscope --precision int4
 | 選択する項目 | 選択方法 |
 | --- | --- |
 | 取得するフォルダー | NVIDIA GPU では、起動構成の精度に合う言語モデル（`lm`、`lm-int8`、`lm-int4`。リポジトリにない精度は、サービスと同じ規則で代替します）、`dit`、`decoder` を取得します。Apple silicon では、MLX であらかじめ量子化した言語モデル `lm-mlx-4bit`（`--precision int8` では `lm-mlx-8bit`、`--precision bf16` を指定した場合やリポジトリに該当フォルダーがない場合は `lm`）に続いて、`drafter`、`dit`、`decoder` を取得します。AMD GPU では `lm`、`dit`、`decoder` です。Linux の ROCm 版 vLLM は `lm` を読み込み、Windows のキャプチャしたグラフを使うランタイムは自ら 4 ビットにパックします。別の言語モデルを指定するには `--precision` を使います |
-| ハブ | `--source huggingface`、`modelscope`、`auto`（デフォルト）で指定します。自動選択では、Hugging Face が 5 秒以内に応答すればそちらを使い、応答しなければ ModelScope を使います。ミラーは `HF_ENDPOINT` と `MODELSCOPE_DOMAIN` で指定します |
+| ハブ | `--source huggingface`、`modelscope`、または `auto`（デフォルト）。Hugging Face が正常に応答すればそれを使い、そうでなければ ModelScope または hf-mirror.com を使います。中断したり遅すぎたりするダウンロードは、別の配布元で続きから再開します。ミラーを使うかどうかは `ACEMUSIC_DOWNLOAD_SOURCE=auto\|official\|mirror` または `POST /api/downloads` で決まり、エンジンとパッケージにも適用されます。`HF_ENDPOINT` と `MODELSCOPE_DOMAIN` で別のアドレスを指定できます。 |
 | リポジトリ | Hugging Face では `ACE-Music/ACE-Music-V1-Flash`、ModelScope では `ACEMusic/ACE-Music-V1-Flash` です。別のリポジトリは `ACEMUSIC_MODEL_REPOSITORY` で指定します |
 | トークン | `HF_TOKEN` または Hugging Face へのログイン時に保存したトークンと、`MODELSCOPE_API_TOKEN` を使います。非公開リポジトリへのリクエストは、トークンがなければ拒否されます |
 | 保存先フォルダー | `--models`、保存済みのモデルフォルダー、`$XDG_DATA_HOME/acemusic/models`（デフォルトは `~/.local/share/acemusic/models`）の順に優先します |
@@ -159,7 +159,7 @@ acemusic run "Instrumental jazz trio" -o jazz.flac --json
 - `acemusic stop ID` は曲を停止し、生成済みのオーディオを保持します。サービスの終了やモデルメモリ全体の解放は行いません。
 - `pause` と `stop` は、別のターミナルやスクリプトから既存のサービスを制御します。サービスがなければ、どちらも起動しません。`resume` はサービスを再起動して、保存済みの曲の生成を続けることができます。
 - `acemusic service stop` は、`ACEMUSIC_HOST` で選択したサービスを終了し、モデルを解放します。フォアグラウンドサービスにも、自動起動したバックグラウンドサービスにも使えます。モデルの準備完了を待たずに終了リクエストを直接送り、サービスのポートが接続を拒否するまで待ちます。終了操作によって、存在しないサービスが起動することはありません。成功時には `--json` が `{"running":false,"host":"…"}` を返します。ポートが既に接続を拒否している場合も同様です。ネットワークのタイムアウトやアドレス解決の失敗はエラーとして報告し、終了成功とは扱いません。`--quiet` は進捗表示を抑え、結果とエラーは表示します。
-- Web ページからも停止できます。**設定**、**サービスを停止**の順に選択します。同じ終了リクエストを送り、その後、サービスが停止したことを表示します。デスクトップクライアントでは、トレイメニューの**サービスを停止して終了**を使います。
+- Web ページからも停止できます。**設定**、**サービスを停止**の順に選択します。同じ終了リクエストを送り、その後、サービスが停止したことを表示します。デスクトップクライアントでは、アイコンメニューの**完全に終了**を使います。
 - 終了リクエストが受理されると、CLI は最大約 45 秒間、サービスの応答を定期的に確認します。応答が続く場合は、終了コード 1 で終了し、タイムアウトを報告します。待機中に Ctrl-C を押すと終了コード 130 で終了しますが、終了リクエストは取り消しません。モデル実行プロセスの既存のクリーンアップ処理は、最大 30 秒待ってから、管理下に残っているプロセスを終了します。
 - `serve` を実行しているターミナルで Ctrl-C を押すと、フォアグラウンドサービスが終了します。機能を制限した `--upstream-port` の Web プロキシは、終了リクエストを転送しません。
 - 起動時のモデルやバックエンドを変更するには、生成中の曲を完了または停止し、サービスを終了してから、新しい引数で起動してください。同じポートで別のサーバーを起動しても、既存のサービスは再設定されません。

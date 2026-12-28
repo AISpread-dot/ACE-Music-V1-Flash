@@ -14,6 +14,7 @@
 - [악보와 커버](#scores-and-covers)
 - [그림](#pictures)
 - [뮤직비디오](#music-videos)
+- [프로젝트](#projects)
 - [스템](#stems)
 - [라이브러리](#library)
 - [프롬프트](#prompts)
@@ -235,7 +236,10 @@ curl -s -X POST $ACE/api/sessions -d '{
 | `reference_id` | 텍스트 | ACE-Step 1.5 전용입니다. 오디오가 있는 완성된 라이브러리 곡의 전체 ID를 지정하면 녹음에서 바로 커버를 만듭니다. `score`와 `abc`는 생략합니다. |
 | `score_octaves` | -2~2 | `score`의 보컬 성부를 옥타브 단위로 옮긴 뒤 그 악보를 따릅니다. 다른 목소리로 커버할 때 씁니다. `1`이면 남성 곡을 여성이, `-1`이면 그 반대로 부릅니다. 곡에는 옮긴 악보가 저장됩니다. |
 | `score_semitones` | -12~12 | `score` 전체를 반음 단위로 조옮김한 뒤 그 악보를 따릅니다. 조표, 모든 음표, 코드 이름이 함께 옮겨집니다. 남성 곡을 여성이 부를 때는 4도나 5도(5 또는 7) 올리는 경우가 많습니다. |
-| `bpm`, `keyscale`, `timesignature` | 숫자, 텍스트, 텍스트 또는 숫자 | 계획의 템포, 조성(`"B♭ major"`), 박자(`"3/4"` 또는 마디당 박 수. `6`만 쓰면 6/8)를 덮어씁니다. 모델이 쓰는 악보도 같은 값으로 시작합니다. |
+| `voice` | 곡 ID | Flash 전용. 이 곡의 목소리로 부릅니다. 목소리 클립을 먼저 만들어야 합니다([참조 클립](#post-apisessionsidreference)). `lyrics`와 `music`이 필요하고 `score`는 받지 않으며 `abc`를 켭니다. |
+| `style` | 곡 ID | Flash 전용. 이 곡의 스타일을 따릅니다. 스타일 클립을 먼저 만들어야 합니다 |
+| `style_slot`, `style_turn` | 불리언 | 스타일 클립을 프롬프트의 참조 슬롯(기본값 `true`), 이전 채팅 턴(기본값 `false`) 또는 둘 다로 줍니다 |
+| `bpm`, `keyscale`, `timesignature` | 숫자, 텍스트, 텍스트 또는 숫자 | 계획의 템포, 조성(`"B♭ major"`), 박자(`"3/4"` 또는 마디당 박 수. `6`만 쓰면 6/8)를 덮어씁니다. 모델이 쓰는 악보도 같은 값으로 시작합니다. `score`를 주면 그 악보를 지정한 `bpm`으로 바꿉니다. |
 | `language` | 텍스트 | 보컬 언어를 `en`, `ko` 같은 코드 하나로 지정하며, 계획에 그대로 기록됩니다. |
 | `plan_caption` | 텍스트 | 모델이 계획에 쓰는 설명을 대신할 설명으로, 최대 2048자입니다. 음악 토큰과 DiT가 이 설명을 따르며, 이때 `metadata.condition.caption_source`는 `given`입니다. `N/A` 같은 자리 표시자와 `</think>` 같은 모델 표시는 거부됩니다. |
 | `plan_caption_prompt` | 불리언 | `true`: 계획 이후의 악보와 음악 단계도 `caption` 대신 `plan_caption`을 읽습니다. `plan_caption`이 필요하며, 설명과 가사, 그 제목을 합쳐 4096자 이내여야 합니다. 기본값은 `false`입니다. |
@@ -375,6 +379,16 @@ ffplay -f f32le -ar 48000 -ch_layout stereo first-10s.f32
 
 새 곡의 객체로 응답합니다. 새 곡의 `fork` 이벤트에는 원본과 실제로 자른 위치가 표시됩니다.
 
+### `POST /api/sessions/{id}/reference`
+
+완성된 곡에서 새 곡의 `voice` 또는 `style`에 쓸 클립을 만듭니다. 같은 경로에 `GET`을 보내면 이미 있는 클립을 반환합니다.
+
+```json
+{"kind": "voice", "start": 48, "lyrics": "the words sung in the clip"}
+```
+
+`kind`는 `voice` 또는 `style`입니다. `start`가 없으면 서비스가 부분을 고릅니다. 목소리에는 분리된 보컬과 가사가 필요하며, 가사는 `lyrics` 또는 보컬 인식 결과에서 가져옵니다. 응답에는 `start`, `end`, `seconds`(인코딩에 걸린 시간)가 있고 목소리는 `lyrics`도 있습니다. 빠진 것이 있으면 이유와 함께 상태 400을 반환합니다.
+
 <a id="scores-and-covers"></a>
 
 ## 악보와 커버
@@ -420,6 +434,8 @@ curl -s -X POST $ACE/api/sessions -d "$(jq -n --arg abc "$ABC" \
 | `GET /api/pictures` | `models`(`id`, `name`, `license`, `size`, `download`: 더 받아야 할 바이트 수, `installed`, 영상 모델에는 `width`, `height`, `seconds`를 가진 `video`도 있습니다. `online`([온라인 제공업체](APP.md#video-models-of-an-online-service)의 모델이면 true이며, 실행할 `provider`, 클립이 그림으로 끝날 수 있을 때 `last`, `video`의 `lengths`를 포함합니다)), `providers`(각각 `models`, 키 유무를 나타내는 `key`, 우선 사용 여부를 나타내는 `preferred`를 포함하며, 키 자체는 반환되지 않습니다), `problems`(쓸 수 없는 사용자 레시피와 이유), `styles`, 선택된 `model`과 `video_model`, 진행률이 담긴 `install`, 설치된 엔진 `versions`, 사용 중인 `version`, 권장 `recommended_version`, `supported`, 엔진이 없으면 그 이유 `reason` |
 | `GET /api/pictures/versions` | 이 컴퓨터용으로 공개된 최신 엔진 버전: `version`, `published`, `size`, `installed`. GitHub에 요청합니다 |
 | `POST /api/pictures` `{"install": ID}`, `{"install_version": VERSION}`, `{"cancel": true}`, `{"model": ID}`, `{"version": VERSION}`, `{"provider": ID, "key": KEY}` | 모델이나 엔진 버전을 다운로드하거나 중지하고, 설치된 것을 선택하거나, 제공업체의 키를 보관합니다(빈 키는 삭제합니다). `{"provider": ID, "prefer": true}`는 해당 제공업체를 우선 사용합니다 |
+| `GET /api/encoder` | 업로드한 곡에 쓰는 오디오 인코더: `installed`, `download`(더 받아야 할 바이트 수), `install`(다운로드의 `status`: `running`, `complete`, `cancelled`, `failed` 중 하나, `error`, `bytes`, `bytes_done`) |
+| `POST /api/encoder` `{"install": true}`, `{"cancel": true}` | 그 다운로드를 시작하거나 중지합니다. 그동안에도 서비스는 계속 작동합니다 |
 | `GET /api/sessions/{id}/pictures` | 곡의 `pictures`(최신순), `used`, 제안 `suggestion`(`style`, `scene`), `status`(`idle`, `waiting`, `drawing`)와 `done`, `total`, `progress`. `error`는 마지막 그리기가 실패한 이유입니다. `?turn=N`은 다른 장면을 제안합니다 |
 | `POST /api/sessions/{id}/pictures` `{"style", "scene", "count", "shape", "model", "seed", "kind", "from", "last", "seconds", "look"}` | 그리기를 시작합니다. 모든 필드는 생략할 수 있습니다. `count`는 1~8, `shape`는 `square`, `wide`, `tall`입니다. `"kind": "video"`이면 영상 모델이 클립을 만듭니다: 이 컴퓨터에서는 WebM, 온라인에서는 MP4입니다. `from`은 클립이 시작하는 그림 목록이고 `last`는 끝나는 그림이며, 각각 노래의 그림 이름이나 `data:image/jpeg;base64,` 주소입니다. `seconds`는 모델의 `lengths` 중 하나입니다. `style` 없는 `scene`은 그대로 사용되고, `look`은 스타일에 관한 단어만 담으며, 장면은 노래에서 나옵니다 |
 | `POST /api/sessions/{id}/pictures/{name}/use`, `/delete` | 그림을 곡의 커버로 쓰거나 삭제합니다 |
@@ -444,6 +460,34 @@ curl -s -X POST $ACE/api/sessions -d "$(jq -n --arg abc "$ABC" \
 | `GET /api/sessions/{id}/video/edit` | 페이지에서 편집한 내용인 `{"edit": …}`, 또는 `null`. `POST`로 저장 |
 | `POST /api/sessions/{id}/video/media?file=NAME&at=N` | 영상에 사용할 사진이나 동영상을 영상 자체처럼 조각으로 추가합니다. `finish=N`은 추가를 끝내고, `cancel=1`은 취소하고, `remove=1`은 삭제합니다 |
 | `GET /api/sessions/{id}/video/media` | 추가된 파일. `?file=NAME`을 붙이면 그중 하나 |
+
+<a id="projects"></a>
+
+## 프로젝트
+
+[편집](APP.md#the-editor) 화면의 프로젝트입니다. `ops`의 시간은 초이고, `project` 안의 시간은 48 kHz 샘플 수입니다. 변경하는 쪽은 `by`에 이름을 적습니다.
+
+| 요청 | 결과 |
+| --- | --- |
+| `GET /api/projects` | 프로젝트 목록. 마지막으로 바뀐 것이 먼저입니다: `id`, `name`, `revision`, `updated`, `width`, `height`, `length`(샘플 수), `clips`(개수), `film`(뮤직비디오의 원래 곡) |
+| `POST /api/projects` `{"project", "film"}` | 전체 내용으로 프로젝트를 만듭니다. `id`, `revision`, `project`를 반환합니다 |
+| `GET /api/projects/{id}` | 트랙과 클립이 담긴 `project`와 `revision` |
+| `GET /api/projects/{id}/outline` | 에이전트를 위한 요약: 트랙, 클립, `length`(초), `files`, `revision`, 작업 중인 `agents`, `making` |
+| `POST /api/projects/{id}/edits` `{"ops", "by", "note", "base", "doing", "dry_run", "request"}` | 모든 작업을 실행하거나 아무것도 바꾸지 않습니다. `base`는 판단의 기준이 된 리비전입니다. `dry_run`은 아무것도 바꾸지 않으며, 같은 `request`는 두 번 보내도 한 번만 실행됩니다. `revision`, `changed`, `removed`, `made`, `notes`를 반환합니다. 그 뒤에 다른 누군가가 같은 클립을 바꿨다면 `conflicts`와 `now`를 담아 409를 반환합니다 |
+| `POST /api/projects/{id}` `{"base", "by", "note", "set", "tracks", "order", "clips"}` | 페이지가 보내는 내용: 새롭거나 달라진 트랙과 클립을 ID별로 보내고, 사라진 것은 `null`로 적습니다. 충돌하면 위와 같이 409와 `conflicts`를 반환합니다 |
+| `POST /api/projects/{id}/undo` `{"by", "revision"}` | `by`의 마지막 변경 또는 `revision`의 변경을 되돌립니다 |
+| `GET /api/projects/{id}/changes?since=N` | 리비전 N 이후의 `changes`(각각 `by`와 `note` 포함)와 `revision`, `agents`, `making` |
+| `POST /api/projects/{id}/agents` `{"by", "doing"}` | 누가 무엇을 하는지 알립니다. `doing`이 비어 있으면 나갑니다. `GET`은 목록을 반환합니다 |
+| `GET /api/projects/{id}/make` | 여기서 만들 수 있는 것(`speech`, `sound`, `music`, `picture`, `video`와 각 모델)과 `jobs` |
+| `POST /api/projects/{id}/make` `{"items", "by", "paid"}` | 클립을 1~40개 만들어 제자리에 놓습니다. 바로 `clips`(ID)를 반환하므로 `making`으로 진행 상황을 확인합니다. `paid`가 없으면 온라인 모델은 거부됩니다. `{"cancel": CLIP}`은 하나를 멈춥니다 |
+| `GET /api/projects/{id}/look?at=1,2.5` | 영상의 프레임을 JPEG 한 장에 모읍니다. `at`의 시각(최대 48개) 또는 `from`과 `to` 사이의 `count`장입니다. `width`는 프레임 하나의 너비입니다 |
+| `POST /api/projects/{id}/export` `{"quality", "from", "to"}` | 영상을 내보냅니다. `quality`는 720, 1080, 2160입니다. `GET`은 진행 상황을 반환합니다: `done`(0~1), `finished`(바이트 수) 또는 `error` |
+| `GET /api/projects/{id}/film` | 내보낸 MP4 |
+| `POST /api/projects/{id}/media?file=NAME&at=N` | 파일을 최대 16 MiB씩 나누어 저장합니다. `finish=N`으로 끝냅니다. NAME은 16진수 32자리와 파일 확장자입니다. `GET`은 파일을 반환합니다 |
+| `POST /api/projects/{id}/files` `{"file", "name"}` | 저장한 파일을 원래 이름 `name`으로 프로젝트에 등록합니다. `GET`은 목록을 반환합니다 |
+| `POST /api/projects/{id}/delete` `{}` | 프로젝트와 그 파일을 삭제합니다 |
+
+`edits`의 작업과 `make`의 항목은 [에이전트 스킬](../skills/acemusic/guide.md#edit-a-film-on-many-tracks)에 설명되어 있습니다. `look`, `export`, 영상이나 소리 추가에는 서비스가 실행되는 컴퓨터에 Chrome, Edge, Chromium, Brave 중 하나가 필요합니다.
 
 <a id="stems"></a>
 
@@ -619,9 +663,15 @@ curl -s -X POST $ACE/api/library/upload -H 'X-Filename: original.flac' --data-bi
 
 <a id="get-apidesktop-and-post-apidesktop"></a>
 
+### `GET /api/downloads` 및 `POST /api/downloads`
+
+`{"source": "auto"}`: 모델, 엔진, 패키지를 받는 소스이며 `auto`, `official`, `mirror` 중 하나입니다. [다운로드 소스](INSTALL.md#download-sources)를 참고하세요. 저장해도 서비스는 재시작되지 않습니다.
+
 ### `GET /api/desktop` 및 `POST /api/desktop`
 
-`{"close_to_tray": true}`는 데스크톱 창을 닫을 때 트레이로 숨길지 지정합니다. 이 설정을 저장해도 서비스는 재시작되지 않습니다.
+데스크톱 클라이언트의 창을 최소화하거나 닫았을 때 표시할 것과 이 컴퓨터의 펫입니다. `{"minimized": "pet", "pet": {"id": "cat", "shiny": false, "look": {"size": "s", "colour": "mint", "pattern": "dots", "wear": "bow"}, "number": "7F3K-92QD", "born": "2026-12-28T04:00:00+00:00", "left": 2}}`. `minimized`는 `pet`, `player`, `none` 중 하나입니다. 첫 펫이 부화하기 전에는 `pet`이 null입니다. `left`는 앞으로 다시 뽑을 수 있는 횟수입니다.
+
+`POST`는 `minimized` 또는 `id`, `shiny`, `look`이 있는 `pet`을 받습니다. `pet`은 뽑기 한 번으로 셉니다. 번호와 생일은 서비스가 정하고 네 번째는 거부합니다. 저장해도 서비스는 재시작되지 않습니다.
 
 ### `GET /api/update`와 `POST /api/update`
 
@@ -638,6 +688,8 @@ curl -s -X POST $ACE/api/library/upload -H 'X-Filename: original.flac' --data-bi
 | 요청 | 결과 |
 | --- | --- |
 | `GET /api/assistants` | 이 컴퓨터에서 찾은 어시스턴트: `id`, `name`, `connected`. `POST {"id": "claude", "connect": true}`는 해당 어시스턴트에 스킬을 제공하고, `false`는 제거합니다 |
+| `GET /api/language` | 이 컴퓨터의 언어 모델: `servers`와 그 `models`, 선택된 `chosen`, 다운로드할 수 있는 작사 모델 `library`, 진행 중인 다운로드 `pull`. `POST {"server", "model"}`은 선택, `{"address"}`는 OpenAI 호환 서버 추가, `{"pull"}`은 `library`의 모델을 ID로 다운로드, `{"stop": true}`는 중지합니다 |
+| `GET /api/assistant?place=` | 페이지 자체 어시스턴트와의 대화: `state`, `messages`, `draft`, `error`, `revision`. `place`가 비어 있으면 페이지, 프로젝트 ID면 편집기, `write`면 곡 입력 양식입니다. `since=REVISION`을 붙이면 새 내용이 없는 동안 상태만 반환합니다. `POST {"place", "text"}`는 말하기, `{"agree"}`는 결제 질문에 답하기, `{"stop": true}`는 중지, `{"clear": true}`는 비우기입니다. `write`에서는 `want`가 `caption`, `description`(영어 설명), `lyrics` 중 하나이며, 없으면 설명, `---` 한 줄, 가사 순서로 답합니다. `caption`, `lyrics`, `instrumental`은 양식의 현재 내용을 알려 줍니다 |
 
 <a id="performance-profile"></a>
 

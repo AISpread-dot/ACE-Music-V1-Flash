@@ -10,6 +10,7 @@
 //! installed when the client quits. Installing stops the service this client started, so it
 //! is never done while a song is being generated without the user saying so.
 use crate::{launch::Launcher, menu_text::Current};
+use acemusic::mirrors;
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, Ordering},
@@ -40,6 +41,30 @@ static BUSY: AtomicBool = AtomicBool::new(false);
 /// A release downloaded and verified, waiting to be installed (now, or when the client quits).
 #[derive(Default)]
 pub struct Pending(Mutex<Download<(Update, Vec<u8>)>>);
+
+/// The version of a release that was found and is not installed or skipped.
+#[derive(Default)]
+pub struct Found(Mutex<Option<String>>);
+
+/// The release that waits, and whether it has been downloaded, for the icon's menu.
+pub fn known(app: &AppHandle) -> Option<(String, bool)> {
+    let downloaded = app
+        .state::<Pending>()
+        .0
+        .lock()
+        .unwrap()
+        .package()
+        .map(|(update, _)| (update.version.clone(), true));
+    downloaded.or_else(|| {
+        let found = app.state::<Found>().0.lock().unwrap().clone();
+        found.map(|version| (version, false))
+    })
+}
+
+fn remember(app: &AppHandle, version: Option<&str>) {
+    *app.state::<Found>().0.lock().unwrap() = version.map(str::to_owned);
+    crate::refresh_menus(app);
+}
 
 /// After a failed install, keep the verified bytes in this process. Quitting
 /// must not retry a failed installation behind the user's back.
@@ -137,12 +162,14 @@ fn check_now(app: &AppHandle, trigger: Trigger) {
 
 /// Ask the release manifest; `ACEMUSIC_UPDATE_URL` replaces it, as for the command line.
 fn find(app: &AppHandle) -> Result<Option<Update>, String> {
-    let endpoint = acemusic::update::manifest_url()
-        .parse()
+    let endpoints = acemusic::update::manifest_urls()
+        .iter()
+        .map(|url| url.parse())
+        .collect::<Result<Vec<_>, _>>()
         .map_err(|error| format!("{error}"))?;
     let updater = app
         .updater_builder()
-        .endpoints(vec![endpoint])
+        .endpoints(endpoints)
         .and_then(|builder| builder.timeout(Duration::from_secs(30)).build())
         .map_err(|error| error.to_string())?;
     tauri::async_runtime::block_on(updater.check()).map_err(|error| error.to_string())
@@ -176,6 +203,7 @@ fn run(app: &AppHandle, trigger: Trigger) {
     let update = match find(app) {
         Ok(Some(update)) => update,
         Ok(None) => {
+            remember(app, None);
             if trigger == Trigger::Asked {
                 let text = labels.fill("update_latest", &[("current", &current)]);
                 message(app, text, MessageDialogKind::Info);
@@ -200,12 +228,14 @@ fn run(app: &AppHandle, trigger: Trigger) {
     if trigger == Trigger::Start && skipped {
         return;
     }
+    remember(app, Some(&update.version));
     if trigger == Trigger::Start && acemusic::update::auto_download(&settings) {
         // Download quietly; a failure is tried again at the next check.
         match download(app, &update, false) {
             Ok(bytes) => {
                 let version = update.version.clone();
                 *app.state::<Pending>().0.lock().unwrap() = Download::Ready((update, bytes));
+                remember(app, Some(&version));
                 offer_restart(app, &version);
             }
             Err(error) => eprintln!("Update download failed: {error}"),
@@ -234,6 +264,7 @@ fn run(app: &AppHandle, trigger: Trigger) {
             let result = download(app, &update, true).and_then(|bytes| {
                 let version = update.version.clone();
                 *app.state::<Pending>().0.lock().unwrap() = Download::Ready((update, bytes));
+                remember(app, Some(&version));
                 if generating(app) {
                     // Asked to install, but a song is in progress: let the user decide.
                     offer_restart(app, &version);
@@ -249,6 +280,7 @@ fn run(app: &AppHandle, trigger: Trigger) {
         }
         MessageDialogResult::Custom(choice) if choice == skip => {
             let _ = acemusic::update::save_choices(&serde_json::json!({"skip": update.version}));
+            remember(app, None);
         }
         _ => {}
     }
@@ -294,9 +326,25 @@ fn generating(app: &AppHandle) -> bool {
     app.state::<Arc<Launcher>>().activity().unwrap_or(true)
 }
 
+/// Download a release from where it arrives best, else from the next place.
+fn download(app: &AppHandle, update: &Update, shown: bool) -> Result<Vec<u8>, String> {
+    let places = mirrors::fastest_first(mirrors::places(update.download_url.as_str(), None));
+    let mut result = Err("No address to download from".into());
+    for place in places {
+        let Ok(url) = place.url.parse() else { continue };
+        let mut update = update.clone();
+        update.download_url = url;
+        result = download_there(app, &update, shown);
+        if result.is_ok() {
+            break;
+        }
+    }
+    result
+}
+
 /// Download a release and check its signature; with `shown`, the window title follows the
 /// progress.
-fn download(app: &AppHandle, update: &Update, shown: bool) -> Result<Vec<u8>, String> {
+fn download_there(app: &AppHandle, update: &Update, shown: bool) -> Result<Vec<u8>, String> {
     let window = app.get_webview_window("main").filter(|_| shown);
     let labels = app.state::<Current>();
     let mut received = 0usize;

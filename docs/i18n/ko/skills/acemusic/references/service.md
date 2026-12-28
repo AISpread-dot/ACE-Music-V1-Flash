@@ -89,7 +89,7 @@ acemusic download --models /path/to/models --source modelscope --precision int4
 | 선택 항목 | 선택 방법 |
 | --- | --- |
 | 다운로드할 폴더 | NVIDIA GPU: 실행 구성의 정밀도에 맞는 언어 모델(`lm`, `lm-int8`, `lm-int4`. 저장소에 해당 정밀도가 없으면 서비스와 같은 방식으로 대체), `dit`, `decoder`. Apple silicon: MLX로 미리 양자화한 언어 모델 `lm-mlx-4bit`(`--precision int8`이면 `lm-mlx-8bit`, `--precision bf16`이거나 저장소에 해당 폴더가 없으면 `lm`), 이어서 `drafter`, `dit`, `decoder`. AMD GPU: `lm`, `dit`, `decoder`. Linux의 ROCm vLLM 빌드는 `lm`을 읽으며, Windows의 캡처된 그래프 기반 런타임은 이를 직접 4비트로 패킹. `--precision`으로 다른 언어 모델을 요청할 수 있음 |
-| 허브 | `--source huggingface`, `modelscope`, `auto`(기본값). 기본값에서는 Hugging Face가 5초 안에 응답하면 Hugging Face를, 그렇지 않으면 ModelScope를 사용. `HF_ENDPOINT`와 `MODELSCOPE_DOMAIN`으로 미러 지정 |
+| 허브 | `--source huggingface`, `modelscope` 또는 `auto`(기본값). Hugging Face가 제대로 응답하면 사용하고, 아니면 ModelScope나 hf-mirror.com을 사용합니다. 멈추거나 너무 느린 다운로드는 다른 소스에서 받던 곳부터 이어집니다. 미러 사용 여부는 `ACEMUSIC_DOWNLOAD_SOURCE=auto\|official\|mirror` 또는 `POST /api/downloads`로 정하며 엔진과 패키지에도 적용됩니다. `HF_ENDPOINT`와 `MODELSCOPE_DOMAIN`으로 다른 주소를 지정할 수 있습니다. |
 | 저장소 | Hugging Face는 `ACE-Music/ACE-Music-V1-Flash`, ModelScope는 `ACEMusic/ACE-Music-V1-Flash` 사용. `ACEMUSIC_MODEL_REPOSITORY`로 다른 저장소 지정 |
 | 토큰 | `HF_TOKEN` 또는 Hugging Face 로그인 시 저장된 토큰, `MODELSCOPE_API_TOKEN`. 비공개 저장소는 토큰 없는 요청을 거부 |
 | 저장 폴더 | `--models`, 저장된 모델 폴더, `$XDG_DATA_HOME/acemusic/models` 순으로 선택(기본값 `~/.local/share/acemusic/models`) |
@@ -159,7 +159,7 @@ acemusic run "Instrumental jazz trio" -o jazz.flac --json
 - `acemusic stop ID`는 곡 생성을 중지하고 완료된 오디오는 유지합니다. 서비스를 종료하거나 모델 메모리를 모두 해제하지는 않습니다.
 - `pause`와 `stop`은 다른 터미널이나 스크립트에서 기존 서비스를 제어하며, 서비스가 없을 때 새로 시작하지 않습니다. `resume`은 서비스를 다시 시작하여 저장된 곡의 생성을 이어갈 수 있습니다.
 - `acemusic service stop`은 `ACEMUSIC_HOST`가 가리키는 서비스를 종료하고 모델을 메모리에서 해제합니다. 포그라운드 서비스와 자동으로 시작된 백그라운드 서비스 모두에 사용할 수 있습니다. 모델 준비를 기다리지 않고 종료 요청을 바로 보내며, 서비스 포트가 연결을 거부할 때까지 기다립니다. 종료 명령은 서비스가 없을 때 새로 시작하지 않습니다. `--json`은 성공 시 `{"running":false,"host":"…"}`를 반환하며, 포트가 이미 연결을 거부하는 경우도 포함합니다. 네트워크 시간 초과와 주소 확인 오류는 오류로 보고하며 종료 성공으로 처리하지 않습니다. `--quiet`는 진행 상황을 숨기고 결과와 오류는 표시합니다.
-- 페이지에서도 서비스를 중지할 수 있습니다. **설정**에서 **서비스 중지**를 선택합니다. 같은 종료 요청을 보낸 뒤 서비스가 중지되었음을 표시합니다. 데스크톱 클라이언트의 트레이 메뉴에는 **서비스 중지 후 종료**가 있습니다.
+- 페이지에서도 서비스를 중지할 수 있습니다. **설정**에서 **서비스 중지**를 선택합니다. 같은 종료 요청을 보낸 뒤 서비스가 중지되었음을 표시합니다. 데스크톱 클라이언트의 아이콘 메뉴에는 **완전히 종료**가 있습니다.
 - 종료 요청이 수락되면 CLI는 최대 약 45초 동안 서비스 상태를 반복 확인합니다. 서비스가 계속 응답하면 명령은 종료 코드 1로 종료하고 시간 초과를 보고합니다. 기다리는 동안 Ctrl-C를 누르면 종료 코드 130으로 종료하며, 이미 보낸 종료 요청은 취소되지 않습니다. 실행기의 기존 정리 절차는 최대 30초 동안 기다린 뒤 남아 있는 관리 대상 프로세스를 종료합니다.
 - `serve`를 실행한 터미널에서 Ctrl-C를 누르면 포그라운드 서비스가 종료됩니다. 기능이 제한된 `--upstream-port` 웹 프록시는 종료 요청을 전달하지 않습니다.
 - 시작 시 사용하는 모델이나 백엔드를 바꾸려면 진행 중인 곡 생성을 완료하거나 중지하고, 서비스를 종료한 뒤 새 인수로 시작합니다. 같은 포트에서 다른 서버를 시작해도 기존 서비스의 설정은 바뀌지 않습니다.

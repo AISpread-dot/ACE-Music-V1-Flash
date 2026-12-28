@@ -1,8 +1,8 @@
 ---
 name: acemusic
-description: 通过 `acemusic` 命令行，根据文字描述和可选的歌词，使用 ACE Music V1 Flash 在本地生成完整歌曲（48 kHz 立体声，最长 10 分钟）。也可翻唱现有歌曲（保留旋律与和弦，改变风格与人声）、从指定位置重新生成歌曲、将歌曲分离为分轨（人声、鼓、贝斯等）、给歌曲换声或用录音克隆人声、为歌曲画封面，以及管理本地曲库（上传、列出、查看、导出、编辑）。当用户要求制作、创作、生成或翻唱歌曲或纯音乐，给歌曲换声、克隆人声，或管理 ACE Music 歌曲时使用。不适用于编辑现有音频文件（混音、裁剪、效果处理）、语音或文本转语音。
+description: 通过 `acemusic` 命令行，根据文字描述和可选的歌词，使用 ACE Music V1 Flash 在本地生成完整歌曲（48 kHz 立体声，最长 10 分钟）。也可翻唱现有歌曲（保留旋律与和弦，改变风格与人声）、从指定位置重新生成歌曲、将歌曲分离为分轨（人声、鼓、贝斯等）、给歌曲换声或用录音克隆人声、为歌曲画封面、制作音乐视频（MP4）、在多条轨道上剪辑影片（歌曲、分轨、视频、图片、文字、声音和代码画面，也可在时间线上生成语音、音效、图片和视频，可由几个 agent 同时进行），以及管理本地曲库（上传、列出、查看、导出、编辑）。当用户要求制作、创作、生成或翻唱歌曲或纯音乐，制作音乐视频，剪辑视频或影片项目，给歌曲换声、克隆人声，或管理 ACE Music 歌曲时使用。不适用于单纯的文本转语音。
 metadata:
-  version: "0.4.1"
+  version: "0.4.3"
   repository: https://github.com/ACE-Music/ACE-Music-V1-Flash
 ---
 
@@ -132,6 +132,98 @@ acemusic video ID --themes aurora,rhythm --ratio 9:16 --length 30 -o video.mp4 -
 - JSON 里有 `file` 和 `bytes`。视频也会和歌曲一起保存在曲库里。想手动剪辑，用户可以在网页上打开这首歌的音乐视频。
 
 Spin（一首接一首的新歌）在网页中使用，没有对应的命令。
+
+<a id="edit-a-film-on-many-tracks"></a>
+
+## 在多条轨道上剪影片
+
+一个项目里有画面、声音和文字的轨道。你工作时，用户可以在网页上开着它：每次改动都会马上显示，并标着你的名字，用户也可以自己改。不需要屏幕或鼠标。
+
+```sh
+acemusic project new --name "Trailer" --song ID --json      # begin with a library song; the id is in the result
+acemusic project add PROJECT clip.mp4                       # a video, picture or sound file
+acemusic project edit PROJECT changes.json --by Cutter --note "Rough cut" --json
+acemusic project make PROJECT "The harbour wakes before the town." --kind speech --start 2 --by Voice
+acemusic project look PROJECT --by Cutter -o look.jpg       # frames of the film side by side, each with its time
+acemusic project show PROJECT --json                        # tracks, clips, files, revision, who is at work
+acemusic project export PROJECT -o film.mp4
+```
+
+`changes.json` 是一个列表。要么全部完成，要么一个都不做，并在错误里说明原因：
+
+```json
+[{"op": "place", "source": {"kind": "video", "file": "clip.mp4"}, "start": 0, "length": 6, "as": "a"},
+ {"op": "place", "source": {"kind": "theme", "id": "ocean"}, "start": "after:$a", "length": 4, "join": {"id": "dissolve", "length": 0.5}},
+ {"op": "place", "source": {"kind": "text", "text": "First light", "style": "title"}, "start": 1, "length": 3},
+ {"op": "split", "clip": "$a", "at": 3.2, "as": "b"},
+ {"op": "set", "clip": "$b", "scale": 1.2, "contrast": 1.1}]
+```
+
+- 时间以秒为单位，也可以写 `"end"`、`"after:CLIP"`、`"before:CLIP"`。片段用 ID 指定；同一列表里前面的改动用 `as` 起过名字时，可以写 `$name`。
+- `place` 需要 `source`：`song` 或 `stem`（`id`、`stem`），`video`、`image` 或 `audio`（`file`），`theme`（`id`，用 `acemusic video --list` 查看），`effect`（`id`）、`text`（`text`、`style`：title、caption、outline、sing、neon、serif、type），或 `code`。不写 `track` 时会放到有空位的轨道。
+- 其他操作：`swap`（`source`）、`split`、`move`（`to` 或 `by`，以及 `track`）、`trim`（`start`、`end`）、`remove`（`ripple` 会合上空隙）、`gap`（插入或去掉一段时间）、`track`（`add`：text、effect、picture 或 sound；`above` 或 `below` 另一条轨道；或修改 `volume`、`pan`、`mute`、`solo`、`hidden`、`eq`、`squeeze`、`space`）、`project`（`name`、`shape`、`fps`、`volume`）。
+- 轨道从最上层往下排列。`effect` 片段在它的时长内作用于下面的所有图层：grade, blur, mosaic, glow, sharpen, vignette, mono, negative, film, vhs, leak, halftone, split, glitch, shake, pulse, flash, radial, wave, mirror, kaleido。`amount`（0 到 1）是强度；shake、pulse 和 flash 会跟随歌曲节拍，`beat` 设为 false 时匀速。
+- 任何片段或特效都可以加 `mask`：`{"shape": "circle", "x": 0, "y": 0, "w": 0.7, "h": 0.7, "feather": 0.1, "invert": false}`。形状有 linear, band, circle, box, heart, star；`x`、`y` 是相对片段中心的位置，以片段大小为单位；`w`、`h` 以片段短边为单位。`blend` 可选 screen, add, lighten, multiply, darken, overlay, soft, difference。`flipX` 和 `flipY` 翻转画面。
+- `set` 调整画面和声音：`volume`、`fadeIn`、`fadeOut`、`speed`、`x`、`y`、`scale`、`angle`、`opacity`、`fit`、`crop`、`bright`、`contrast`、`color`、`enter` 和 `leave`（片段怎样出现和消失，时长是 `fadeIn` 和 `fadeOut`：fade、soft、grow、shrink、toleft、toright、toup、todown、spin、pop）、`loop`（`id`：sway、breathe、shake、turn、float、blink；`length`），以及做运动用的 `keys`（`{"scale": [[0, 1], [4, 1.3]]}`）。
+- `speed` 从 0.1 到 100。`curve` 是变化的速度：montage, hero, bullet, jump, flashin, flashout，或者一组点 `[[0, 1], [0.5, 4], [1, 1]]`，每个点是［片段中的位置，速度 0.1 到 10］。4 倍以内声音不变调，`pitch: true` 让音高跟着变。`beats` 是歌曲、声音或视频上的节拍点，用影片的秒数表示；`show` 会列出已有的点。
+- 形状为 `pen` 的蒙版用 `points` 给出 3 到 40 个点：`[x, y]`，带弧线时是 `[x, y, 入 x, 入 y, 出 x, 出 y]`，从片段中心算起，以短边为单位。
+- `compound`（`clips`、`name`）把几个片段合成一个，自带轨道，能像视频一样调整。`inside`（`clip`、`ops`）修改里面的内容，时间从复合片段自己的开头算起，所有副本一起改变。`dissolve`（`clip`）把它放回轨道。`show` 在 `inside` 下列出里面的内容。
+- `acemusic project captions PROJECT --by NAME` 把说的话识别成字幕，加 `--lyrics` 识别唱的词，放在单独的文字轨上（`--clip`、`--language`、`--clear`）。
+- `join` 是从前一个紧挨着的片段到这个片段的转场：`{"id": "dissolve", "length": 0.5}`。它在切点前后各占一半，两个片段都不会变短。可用的有：dissolve、black、white、blur、near、far、left、right、up、down、spin、cover、coverup、wipe、wipeleft、circle、blinds、tear、cells。中间有空隙就没有转场。
+- 每做完一组改动就看一下对应时间的画面（`--at 3.1,3.3,6`）。`--dry-run` 只说明会发生什么。`undo --by NAME` 撤销你自己的上一次改动，不影响别人的。
+
+<a id="speech-sounds-music-pictures-and-videos-made-on-the-timeline"></a>
+
+### 在时间线上生成语音、音效、音乐、图片和视频
+
+`make` 让这台电脑上的模型或在线模型生成一个片段，放到需要的位置。位置会马上占好，别人可以继续在周围工作；生成完就会出现在那里。
+
+```sh
+acemusic project make PROJECT                               # which models are here: speech, sound, picture, video, music
+acemusic project make PROJECT storyboard.json --by Visuals --no-wait --json
+acemusic project make PROJECT --clip CLIP "Other words"     # make a clip again; without words, another try
+```
+
+```json
+[{"kind": "picture", "text": "A red boat in a harbour at dawn, wide shot", "start": 0, "as": "boat"},
+ {"kind": "video", "text": "The boat leaves the harbour, slow push in", "from": "$boat", "as": "leaves"},
+ {"kind": "video", "text": "The boat reaches open water", "from": "$leaves"},
+ {"kind": "speech", "text": "Every morning the harbour wakes before the town.", "start": 1},
+ {"kind": "sound", "text": "gulls and water against wood", "seconds": 8, "start": 0}]
+```
+
+- 同一列表里的片段会在一条轨道上依次排列，除非写了 `start`。语音的长度由文字决定，后面的台词会跟着移动。其他种类用 `seconds`。
+- `from` 决定视频从什么画面开始：影片里的某个时间、项目里的图片文件，或列表中前面某个片段的 `$name`（还在生成也可以）。接在视频后面时，会从它的最后一帧继续，人物和场景在镜头之间保持一致。`last` 是结束画面，仅部分模型支持。
+- `make` 会等全部完成。加 `--no-wait` 会立即返回，用 `show` 查看正在生成和失败的片段。`--cancel CLIP` 停止其中一个。
+- 每次生成的结果都留在文件里。`{"op": "swap", "clip": ID, "source": {"kind": "video", "file": "name (2)"}}` 可以换成另一个，并保留原来的画面调整。
+- 在线模型会向用户收费，不加 `--paid` 会被拒绝。先告诉用户要生成什么，得到明确同意后再用。
+
+<a id="pictures-drawn-by-code"></a>
+
+### 用代码画的画面
+
+`code` 片段是一段 JavaScript，能画出任意时刻的画面，所以可以像视频一样切开、移动和修改：
+
+```json
+{"op": "place", "source": {"kind": "code", "name": "pulse", "code": "function draw(canvas, at) { const page = canvas.getContext('2d'); page.fillStyle = '#0b0d14'; page.fillRect(0, 0, at.width, at.height); page.fillStyle = '#ff8f3f'; page.beginPath(); page.arc(at.width / 2, at.height / 2, at.height * (0.1 + 0.2 * at.sound.bass), 0, 7); page.fill(); }"}, "start": 0, "length": 8}
+```
+
+- `at` 里有 `time` 和 `seconds`（片段内）、`progress`（0 到 1）、`frame`、`fps`、`width`、`height` 和 `sound`（`level`、`bass`、`mid`、`high`、`beat`，大约在 0 到 1 之间，来自片段下面的歌曲）。`setup(canvas, at)` 会在开始前运行一次。可以使用 `clamp`、`lerp`、`ease` 和 `random(n)`。画布也支持 `webgl2`，可以写着色器。
+- 只根据 `at` 来画，不要依赖上一帧：画面不一定按顺序请求。`Math.random()` 对同一帧总是给出相同的数。尺寸请按 `at.width` 和 `at.height` 的比例来写。
+- 它单独运行：没有网络、文件，也接触不到网页。图片和视频请放在各自的轨道上。程序出错时，`look` 会返回错误。
+- 用其他程序（Blender、Python、Three.js）制作的影片，先渲染成 MP4，再用 `add` 添加。
+
+<a id="several-agents-on-one-film"></a>
+
+### 几个 agent 一起剪
+
+给每个 agent 分一部分工作、一个自己的 `--by` 名字，以及自己的轨道或时间段；它们可以同时编辑同一个项目。
+
+1. 由一个 agent 新建项目，写好计划（段落、氛围、谁做什么），并添加文件。其他 agent 用 `join PROJECT --by NAME --doing "Titles"` 加入。
+2. 常见分工：**Cutter**（什么时候放哪个画面，对准节拍）、**Titles**（文字和歌词）、**Visuals**（代码画面、主题、生成的图片）、**Sound**（人声、音效、音量、淡入淡出、分轨）、**Reviewer**（只看，并告诉别人在什么时间改什么）。
+3. 每个 agent 都先读 `show`，再把其中的 `revision` 作为 `--base` 传入。改的是不同片段时，所有改动都会保留。如果别人之后改过同一个片段，你的改动会被拒绝，回复里有这个片段现在的样子：请重新判断，不要原样重试。
+4. `look` 的结果是共享的：请求相同时间的 agent 会马上得到同一张图。`changes PROJECT --since N` 说明谁做了什么。
+5. 执行 `export` 之前，由 Reviewer 看一遍整部影片。
 
 <a id="change-or-reuse-songs"></a>
 

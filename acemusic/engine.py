@@ -22,17 +22,18 @@ from time import perf_counter
 
 import numpy as np
 
+from . import reference
 from .backend import add_model_arguments, worker_commands
 from .host.encoding import child_environment, utf8_streams
 from .host.logging_setup import configure, get_logger
 from .host.worker_startup import noninteractive_dll_errors
 from .lm.conditions import dit_language
-from .lm.contract import is_instrumental_lyric, line_after_edit, replace_cot_caption
+from .lm.contract import is_instrumental_lyric, line_after_edit, prepare_user_prompt, replace_cot_caption
 from .options import SAMPLING_DEFAULTS, resolve_seed, validate_options
 from .pipeline import Pipeline
 from .process import NO_WINDOW
 from .session import Session
-from .timeline import CONTEXT, FRAME_RATE, HOP, SAMPLES_PER_FRAME, WINDOW_FRAMES
+from .timeline import CONTEXT, FRAME_RATE, HOP, SAMPLE_RATE, SAMPLES_PER_FRAME, WINDOW_FRAMES
 from .visuals import model_data
 
 log = get_logger("engine")
@@ -249,11 +250,16 @@ class Executor:
         self.media_lock = Lock()
         # Held while a song is generated or an upload is encoded: either needs the whole device.
         self.device_lock = Lock()
+        self.words_cancelled = Event()
         self.encoder = None  # the running encoder process
         self.encoding = False  # set for all of an encode, with any unloading and reloading of the models
         # One separation at a time, apart from exports and transcriptions.
         self.separation_lock = Lock()
         self.separation_server = None
+        # Speech and sounds for the editor: the model, the clip being made, clips given up.
+        self.voice = None
+        self.speaking = None
+        self.unwanted = set()
         # Set by a cancel: stops the running server and any later piece from starting one.
         self.tool_cancelled = Event()
         # One playback worker owns the scalar gains. Never cache a mapped file.
@@ -405,7 +411,10 @@ class Executor:
                 self.info.get("audio_backend"),
             )
         except Exception as error:
-            log.opt(exception=error).error("model warm-up failed: {}", error)
+            if self.shutting_down.is_set():
+                log.info("the program was closed during the model warm-up")
+            else:
+                log.opt(exception=error).error("model warm-up failed: {}", error)
             self.info["readiness"] = "failed"
             if getattr(self.args, "lora", None) or getattr(self.args, "dit_lora", None):
                 self.info["lora_error"] = str(error)[:500]
@@ -527,6 +536,9 @@ class Executor:
             plan_only or values.get("plan_caption") or values.get("plan_caption_prompt")
         ):
             raise ValueError("Plan editing requires Flash")
+        whole_song = self.step10 or self.yue2 or self.step_dit or getattr(self, "audiocpp", None)
+        if whole_song and any(values.get(kind) for kind in reference.KINDS):
+            raise ValueError("Voice and style references require Flash")
         if "reference_id" in values and not self.step_dit:
             raise ValueError("Direct source audio requires ACE-Step 1.5. Use a score for Flash or YuE2")
         if values.get("think") is False and not self.step_dit:
@@ -559,6 +571,8 @@ class Executor:
 
             return normalize(values, self.args.step_lm, self.step_dit, self.root, vae=self.step_vae)
         normalized = validate_options({**values, "fixed_window": self.args.fixed_window})
+        if any(normalized.get(kind) for kind in reference.KINDS):
+            self.check_references(normalized)
         # Custom workers can supply the depth they actually loaded in the ready message.
         depth = self.info.get("loop_depth")
         if depth is None and not self.args.commands:
@@ -587,6 +601,25 @@ class Executor:
             group_key=hashlib.sha256(compatible.encode()).hexdigest(),
             capacity=min(normalized["concurrency"], self.info["max_batch"]),
         )
+
+    def check_references(self, options):
+        """Refuse a song whose clips are not prepared, or whose words do not fit with them."""
+        for kind in reference.KINDS:
+            if not options.get(kind):
+                continue
+            if self.info.get("audio_backend") == "cpp":
+                raise ValueError("Voice and style references need the PyTorch or MLX audio backend")
+            clip = reference.load(self.root / options[kind], kind)
+            if clip is None:
+                raise ValueError(f"Prepare this song as a {kind} reference first")
+            if kind == "voice":
+                try:
+                    for caption in filter(None, (options["caption"], options.get("plan_caption"))):
+                        prepare_user_prompt(caption, reference.voice_lyrics(clip["lyrics"], options["lyrics"]), strict=True)
+                except ValueError:
+                    raise ValueError(
+                        "The description, the lyrics and the words of the voice clip must fit 4096 characters together"
+                    ) from None
 
     def computation(self, spec):
         session = Computation(self.root, spec["options"], spec["id"], spec["attempt"], self.publish)
@@ -653,19 +686,17 @@ class Executor:
             except FileNotFoundError:
                 return {"missing": True}
             return {"missing": False}
-        if self.whole_song and op in ("initialize", "retake", "encode", "profile", "profile_options", "profile_validate"):
+        if self.whole_song and op in ("initialize", "retake", "encode", "make_reference", "profile", "profile_options", "profile_validate"):
             raise ValueError("This operation requires Flash")
         if op == "retake":
             return self.retake(data)
         if op == "encode":
             # One at a time: the caller runs them on a single thread.
-            self.encoding = True
-            try:
-                return self.encode(data)
-            finally:
-                self.encoding = False
+            return self.while_encoding(self.encode, data)
+        if op == "make_reference":
+            return self.while_encoding(self.make_reference, data)
         if op in ("initialize", "profile") and self.encoding:
-            raise ValueError("Wait until the uploaded song has been encoded")
+            raise ValueError("Wait until the song has been encoded")
         if op == "initialize":
             return self.initialize(data)
         if op in ("profile_options", "profile_validate"):
@@ -692,6 +723,19 @@ class Executor:
             with self.separation_lock:
                 self.tool_cancelled.clear()
                 return self.separate(data)
+        if op == "write_words_cancel":
+            self.words_cancelled.set()
+            return {}
+        if op == "write_words":
+            return self.write_words(data)
+        if op == "speak_cancel":
+            return {"cancelled": self.cancel_speech(data["job"])}
+        if op == "speak":
+            with self.separation_lock:
+                return self.speak(data)
+        if op == "listen":
+            with self.separation_lock:
+                return self.listen(data)
         if op == "track_task":
             # One audio.cpp model process at a time, the same lock as separation.
             with self.separation_lock:
@@ -825,7 +869,9 @@ class Executor:
         state = {**state, "prefix": None}
         for name in ("abc", "abc_prompt_ids", "abc_tokens"):
             state.pop(name, None)
-        options.pop("score", None)
+        # The music goes on from this song's own tokens, which already have the voice and style.
+        for name in ("score", "voice", "style", "style_slot", "style_turn"):
+            options.pop(name, None)
         if described:
             for name in ("plan_caption", "plan_caption_prompt"):
                 options.pop(name, None)
@@ -858,10 +904,34 @@ class Executor:
 
     def encode(self, data):
         """Audio latents and music tokens of an uploaded song, saved as its checkpoint."""
-        from .backend import AUDIO_ENCODER, ENCODER_FILES, encoder_backend
         from .cover.encoded import MAX_FRAMES, encoded_state
 
+        if data["samples"] > MAX_FRAMES * SAMPLES_PER_FRAME:
+            raise ValueError(f"A song of up to {MAX_FRAMES // FRAME_RATE} seconds can be encoded")
         directory = self.root / data["id"]
+        text = {name: data["options"].get(name) or "" for name in ("caption", "lyrics")}
+        started = perf_counter()
+        encoded = self.encode_audio(directory, directory / "audio.f32", data["samples"], text)
+        # The checkpoint is read back by Retake; Rust commits its name with the song.
+        song = Computation(self.root, data["options"], data["id"], data["attempt"], lambda _: None)
+        song.timeline.latent = encoded["latent"]
+        song.timeline.committed = data["samples"]
+        song.state = encoded_state(encoded["tokens"], encoded["first"])
+        song.status, song.finished = "complete", True
+        song.save()
+        log.info("encoded {} frames in {:.1f} s", len(encoded["tokens"]), perf_counter() - started)
+        return {
+            "checkpoint": song.checkpoint.name,
+            "frames": len(encoded["tokens"]),
+            "encoder_seconds": round(encoded["seconds"][0], 2),
+            "tokenizer_seconds": round(encoded["seconds"][1], 2),
+            "seconds": round(perf_counter() - started, 2),
+        }
+
+    def encode_audio(self, directory, audio, samples, text):
+        """Latents and music tokens of ``samples`` samples of a 48 kHz stereo float32 file."""
+        from .backend import AUDIO_ENCODER, ENCODER_FILES, encoder_backend
+
         folder = self.args.models / AUDIO_ENCODER
         language_model = self.args.models / "lm"
         needed = [folder / name for name in ENCODER_FILES]
@@ -871,52 +941,97 @@ class Executor:
             raise ValueError(
                 f"Install the audio encoder first: acemusic setup --audio-encoder (missing {', '.join(missing)})"
             )
-        if data["samples"] > MAX_FRAMES * SAMPLES_PER_FRAME:
-            raise ValueError(f"A song of up to {MAX_FRAMES // FRAME_RATE} seconds can be encoded")
         backend = encoder_backend(self.args.audio_python)
         if backend is None:
             raise ValueError("The audio encoder needs PyTorch or MLX, which this Python environment lacks")
         with TemporaryDirectory(prefix="encode-", dir=directory) as temporary:
             out = Path(temporary) / "encoded.npz"
-            text = Path(temporary) / "text.json"
-            text.write_text(
-                json.dumps({name: data["options"].get(name) or "" for name in ("caption", "lyrics")}),
-                encoding="utf-8",
-            )
+            prompt = Path(temporary) / "text.json"
+            prompt.write_text(json.dumps(text), encoding="utf-8")
             command = [
                 str(self.args.audio_python), "-m", "acemusic.backend.song_encoder", "--backend", backend,
-                "--audio", str(directory / "audio.f32"), "--encoder", str(folder),
+                "--audio", str(audio), "--encoder", str(folder),
                 "--decoder", str(self.args.decoder or self.args.models / "decoder"),
-                "--lm", str(language_model), "--text", str(text), "--out", str(out),
+                "--lm", str(language_model), "--text", str(prompt), "--out", str(out),
             ]  # fmt: skip
             if self.args.audio_device:
                 command += ["--device", self.args.audio_device]
-            started = perf_counter()
             with self.device_lock:
                 if self.info["readiness"] != "ready" or self.pipeline is None:
                     raise ValueError("Models are not ready")
                 self.run_encoder(command)
             with np.load(out, allow_pickle=False) as encoded:
                 latent, tokens, first = encoded["latent"], encoded["tokens"], int(encoded["first"])
-                encoder_seconds, tokenizer_seconds = (float(value) for value in encoded["seconds"])
-        frames = -(-data["samples"] // SAMPLES_PER_FRAME)
+                seconds = [float(value) for value in encoded["seconds"]]
+        frames = -(-samples // SAMPLES_PER_FRAME)
         if latent.shape != (frames, 128) or tokens.shape != (frames,):
             raise RuntimeError("The audio encoder returned another length than the song's")
-        # The checkpoint is read back by Retake; Rust commits its name with the song.
-        song = Computation(self.root, data["options"], data["id"], data["attempt"], lambda _: None)
-        song.timeline.latent = latent.astype(np.float32, copy=False)
-        song.timeline.committed = data["samples"]
-        song.state = encoded_state(tokens, first)
-        song.status, song.finished = "complete", True
-        song.save()
-        log.info("encoded {} frames in {:.1f} s", frames, perf_counter() - started)
-        return {
-            "checkpoint": song.checkpoint.name,
-            "frames": frames,
-            "encoder_seconds": round(encoder_seconds, 2),
-            "tokenizer_seconds": round(tokenizer_seconds, 2),
-            "seconds": round(perf_counter() - started, 2),
-        }
+        return {"latent": latent.astype(np.float32, copy=False), "tokens": tokens, "first": first, "seconds": seconds}
+
+    def write_words(self, data):
+        """A description and lyrics by the loaded ACE-Step 1.5, after the song that is being made."""
+        if not self.step_dit:
+            raise ValueError("Only ACE-Step 1.5 writes the words of a song by itself")
+        cancelled = data.pop("cancelled")
+        stop = lambda: cancelled.is_set() or self.shutting_down.is_set()  # noqa: E731
+        # A song takes a minute or more: a stop is heard while this waits for it.
+        while not self.device_lock.acquire(timeout=0.2):
+            if stop():
+                return {"stopped": True}
+        try:
+            if stop():
+                return {"stopped": True}
+            if self.info["readiness"] != "ready" or self.pipeline is None:
+                raise ValueError("Models are not ready")
+            started = perf_counter()
+            try:
+                written = self.pipeline.write_words(dict(data, seed=resolve_seed(data.get("seed"))), stop)
+            except InterruptedError:
+                return {"stopped": True}
+        finally:
+            self.device_lock.release()
+        log.info("words for a song written in {:.1f} s", perf_counter() - started)
+        return written
+
+    def make_reference(self, data):
+        """Encode a clip of a library song, as the voice or the style of new ones."""
+        directory, kind = self.root / data["id"], data["kind"]
+        path = directory / reference.file_name(kind)
+        started = perf_counter()
+        audio = self.track_audio(directory, data["source"], data["samples"])
+        given = str(data.get("lyrics") or "").strip()
+        begin, end = reference.window(audio, kind, data.get("start"), None if given else data.get("heard"))
+        details = {"start": round(begin / SAMPLE_RATE, 2), "end": round(end / SAMPLE_RATE, 2)}
+        if kind == "voice":
+            lyrics = given
+            if not lyrics and data.get("heard"):
+                lyrics = reference.words_between(data["heard"], begin / SAMPLE_RATE, end / SAMPLE_RATE)
+            if not lyrics:
+                raise ValueError(
+                    f"Give the words sung from {details['start']} to {details['end']} seconds: the voice needs them"
+                )
+            details["lyrics"] = lyrics
+        clip = reference.clip(audio, begin, end)
+        text = {
+            "voice": {"caption": "Solo singing voice, a cappella, no instruments", "lyrics": details.get("lyrics", "")},
+            "style": {"caption": "A song", "lyrics": ""},
+        }[kind]
+        with TemporaryDirectory(prefix="reference-", dir=directory) as temporary:
+            raw = Path(temporary) / "clip.f32"
+            clip.astype("<f4").tofile(raw)
+            encoded = self.encode_audio(directory, raw, len(clip), text)
+        reference.save(path, kind, encoded["latent"], encoded["tokens"], encoded["first"], details)
+        seconds = round(perf_counter() - started, 2)
+        log.info("{} reference {}-{} s prepared in {} s", kind, details["start"], details["end"], seconds)
+        return {**details, "seconds": seconds}
+
+    def while_encoding(self, action, data):
+        """Run an action that uses the encoder, and keep the models from being replaced meanwhile."""
+        self.encoding = True
+        try:
+            return action(data)
+        finally:
+            self.encoding = False
 
     def run_encoder(self, command):
         """Run the encoder beside the resident models, or in their place when the GPU is full."""
@@ -1114,6 +1229,87 @@ class Executor:
             server.interrupt()
         return server is not None
 
+    def cancel_speech(self, job):
+        """Stop one clip of the editor, whether it is being made or still waits."""
+        self.unwanted.add(job)
+        if self.speaking == job and self.separation_server is not None:
+            self.separation_server.interrupt()
+            return True
+        return False
+
+    def speak(self, data):
+        """One line of speech or one sound for the editor, written as a file of its project."""
+        import soundfile as sf
+
+        from .backend import audiocpp as cpp
+
+        job = data["job"]
+        output = Path(data["output"]).resolve()
+        if self.root.resolve().parent / "projects" not in output.parents:
+            raise ValueError("Output outside the projects")
+        started = perf_counter()
+        self.tool_cancelled.clear()
+        self.speaking = job
+
+        def remember(server):
+            if job in self.unwanted:
+                raise RuntimeError("Cancelled")
+            self.remember_tool(server)
+
+        try:
+            self.voice = self.voice or cpp.Voice()
+            pcm = self.voice.make(
+                data["recipe"], data["server"], data["text"], data.get("options") or {}, data.get("seconds"), remember
+            )
+            if data["recipe"]["kind"] == "tts":
+                pcm = cpp.quiet_ends(pcm)
+            if not len(pcm) or not float(np.abs(pcm).max()) > 0:
+                raise RuntimeError("The model returned silence")
+            output.parent.mkdir(parents=True, exist_ok=True)
+            sf.write(str(output), np.clip(pcm, -1, 1), 48000, subtype="PCM_16", format="WAV")
+        finally:
+            self.speaking = None
+            self.separation_server = None
+            self.unwanted.discard(job)
+        return {"samples": len(pcm), "seconds": round(perf_counter() - started, 2)}
+
+    def listen(self, data):
+        """What is said in a file of a project: its lines with their times, for captions."""
+        import soundfile as sf
+
+        from .backend import audiocpp as cpp
+        from .captions import captions
+
+        job, source = data["job"], Path(data["file"]).resolve()
+        if self.root.resolve().parent / "projects" not in source.parents:
+            raise ValueError("File outside the projects")
+        started = perf_counter()
+        self.tool_cancelled.clear()
+        self.speaking = job
+
+        def remember(server):
+            if job in self.unwanted:
+                raise RuntimeError("Cancelled")
+            self.remember_tool(server)
+
+        try:
+            audio, rate = sf.read(str(source), dtype="float32", always_2d=True)
+            heard = {"text": "", "words": [], "language": None}
+            if len(audio) and float(np.abs(audio).max()) > 1e-3:
+                with TemporaryDirectory(prefix="ace-listen-") as temp:
+                    heard = cpp.lyrics(
+                        data["recipe"], data["server"], audio, temp, remember, data["recipe"].get("vad"),
+                        data.get("language"), rate,
+                    )
+        finally:
+            self.speaking = None
+            self.separation_server = None
+            self.unwanted.discard(job)
+        return {
+            "lines": captions(heard["text"], heard["words"]), "language": heard["language"],
+            "seconds": round(perf_counter() - started, 2),
+        }
+
     def separate(self, data):
         """Stems of one song through a private audio.cpp `sep` server (Rust picks the recipe and build)."""
         from .audio_output import committed_pcm
@@ -1155,6 +1351,12 @@ class Executor:
             "duration": round(len(audio) / 48000, 3),
         }
 
+    def _track_path(self, source):
+        path = (self.root / source["file"]).resolve()
+        if self.root.resolve() not in path.parents:
+            raise ValueError("Track outside the library")
+        return path
+
     def track_audio(self, directory, source, length):
         """A track at the song's level: the song itself, one of its stems, or another song's.
 
@@ -1164,13 +1366,39 @@ class Executor:
         from . import stems as stem_files
 
         if source.get("file"):
-            path = (self.root / source["file"]).resolve()
-            if self.root.resolve() not in path.parents:
-                raise ValueError("Track outside the library")
+            path = self._track_path(source)
             if path.suffix == ".f32":
                 return np.array(committed_pcm(path)[: source.get("samples") or None])
             return stem_files.read(path, source.get("scale") or 1.0, length)
         return np.array(committed_pcm(directory / "audio.f32")[:length])
+
+    def _mixdown(self, directory, data):
+        """Open each Studio track once and advance the decoders together."""
+        from contextlib import ExitStack
+
+        import soundfile as sf
+
+        from .stems import RATE, write_mix
+
+        samples = int(data["samples"])
+        with ExitStack() as stack:
+            tracks = []
+            for part in data["tracks"]:
+                source = part["source"]
+                path = self._track_path(source) if source.get("file") else directory / "audio.f32"
+                if path.suffix == ".f32":
+                    handle = sf.SoundFile(
+                        path, format="RAW", subtype="FLOAT", endian="LITTLE", channels=2, samplerate=RATE
+                    )
+                    stack.enter_context(handle)
+                    if len(handle) < samples:
+                        raise ValueError("Recording is shorter than the Studio mix")
+                    scale = 1.0
+                else:
+                    handle = stack.enter_context(sf.SoundFile(path))
+                    scale = source.get("scale") or 1.0
+                tracks.append((handle, scale, part["volume"]))
+            return write_mix(tracks, samples, self.root / data["target"] / "audio.f32")
 
     def track_task(self, data):
         """Transcription, lyrics or a new voice for one track through a private audio.cpp server."""
@@ -1347,6 +1575,9 @@ class Executor:
                 "samples": len(audio),
                 "title": tags["title"] or Path(data["name"]).stem,
             }
+        if op == "mixdown":
+            # A new version of a song: chosen tracks at their volumes, written as a library recording.
+            return self._mixdown(directory, data)
         recording = directory / "audio.f32"
         audio = (
             committed_pcm(recording)[: data.get("samples", 0)] if recording.exists() else np.empty((0, 2), dtype="<f4")
@@ -1367,14 +1598,6 @@ class Executor:
                 raise ValueError("A voice reference must be shorter than 10 minutes")
             pcm.astype("<f4").tofile(folder / f"{data['file']}.f32")
             return {"samples": len(pcm), "seconds": round(len(pcm) / 48000, 2)}
-        if op == "mixdown":
-            # A new version of a song: chosen tracks at their volumes, written as a library recording.
-            mix = np.zeros((int(data["samples"]), 2), dtype="float32")
-            for part in data["tracks"]:
-                mix += self.track_audio(directory, part["source"], len(mix)) * np.float32(part["volume"])
-            target = self.root / data["target"]
-            mix.astype("<f4").tofile(target / "audio.f32")
-            return {"samples": len(mix), "peak": round(float(np.abs(mix).max()) if len(mix) else 0.0, 4)}
         if op == "track_export":
             # One stored track at the song's level, through the song's own listening gain.
             from . import stems as stem_files
@@ -1457,6 +1680,8 @@ class Executor:
                 session.request_cancel()
         if self.thread:
             self.thread.join()
+        if self.voice is not None:
+            self.voice.close()
         if self.pipeline:
             self.pipeline.close()
 
@@ -1569,6 +1794,8 @@ def main():
     # Studio tasks run for minutes. Off the reading loop, so a cancel or a shutdown is read
     # while one runs; the separation lock still lets only one audio.cpp model run at a time.
     tools = ThreadPoolExecutor(max_workers=1, thread_name_prefix="tools")
+    # The words of a song do not wait for a studio task.
+    words = ThreadPoolExecutor(max_workers=1, thread_name_prefix="words")
 
     def respond(message):
         try:
@@ -1595,8 +1822,12 @@ def main():
                 break
             if message["op"] == "pcm":
                 playback.submit(respond, message)
-            elif message["op"] in {"separate", "track_task", "encode"}:
+            elif message["op"] in {"separate", "track_task", "encode", "speak", "listen", "make_reference"}:
                 tools.submit(respond, message)
+            elif message["op"] == "write_words":
+                # A stop that is read after this one is for it, whether it has begun or not.
+                message["data"]["cancelled"] = executor.words_cancelled = Event()
+                words.submit(respond, message)
             elif message["op"] in {
                 "cover_check",
                 "upload",
@@ -1629,6 +1860,7 @@ def main():
         if encoder is not None:
             encoder.terminate()
         tools.shutdown(wait=True)
+        words.shutdown(wait=True)
         playback.shutdown(wait=True)
         slow.shutdown(wait=True)
         executor.close()

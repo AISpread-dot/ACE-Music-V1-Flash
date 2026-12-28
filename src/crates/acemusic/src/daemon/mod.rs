@@ -4,20 +4,31 @@ mod api;
 mod archive;
 mod assistants;
 mod audiocpp;
+mod encoder;
 mod engine;
+mod film_tools;
 mod guard;
 mod launch;
 mod library;
+mod local_ai;
 mod logs;
 mod pictures;
 mod profile;
+mod project_captions;
+mod project_edits;
+mod project_make;
+mod project_pace;
+mod projects;
 mod proxy;
+mod song_words;
+mod stage;
 mod stems;
 mod store;
 mod visuals;
 mod web_files;
 #[cfg(windows)]
 mod windows_job;
+mod writer;
 
 use anyhow::{Context, Result, bail};
 use clap::ArgMatches;
@@ -71,9 +82,24 @@ pub struct App {
     restart: AtomicBool,
     separations: stems::Running,
     pictures: pictures::Pictures,
+    local_ai: local_ai::LocalAi,
+    writer: writer::Writer,
+    encoder: encoder::Encoder,
 }
 
 impl App {
+    /// The editor's projects, beside the songs.
+    fn projects(&self) -> PathBuf {
+        self.root.with_file_name("projects")
+    }
+
+    /// Free the graphics card for work that comes first: a picture being drawn stops until
+    /// later, and the language model goes unless it is writing.
+    fn make_way(&self) {
+        self.pictures.make_way();
+        self.writer.make_way();
+    }
+
     fn engine(&self) -> &Engine {
         self.engine
             .get()
@@ -270,6 +296,10 @@ impl App {
             }
             let id = new_id();
             fs::create_dir_all(self.root.join(&id))?;
+            if let Err(error) = self.copy_references(&options, &id) {
+                let _ = fs::remove_dir_all(self.root.join(&id));
+                return Err(error);
+            }
             jobs.push(Job {
                 id,
                 status: "queued".into(),
@@ -327,13 +357,10 @@ impl App {
             return Ok(());
         }
         let mut store = self.store.lock().unwrap();
-        let mut jobs = store.jobs()?;
+        let mut jobs = store.waiting();
         // Stable sorting preserves the order of chained handoffs and of ordinary queued jobs.
         jobs.sort_by_key(|job| !job.reserved);
-        let Some(first) = jobs
-            .iter()
-            .find(|job| job.enqueued && job.status == "queued")
-        else {
+        let Some(first) = jobs.first() else {
             return Ok(());
         };
         let capacity = if first.checkpoint.is_some() || first.reserved {
@@ -342,10 +369,7 @@ impl App {
             first.capacity
         };
         let mut group = Vec::new();
-        for job in jobs
-            .iter()
-            .filter(|job| job.enqueued && job.status == "queued")
-        {
+        for job in &jobs {
             if group.len() >= capacity {
                 break;
             }
@@ -367,7 +391,7 @@ impl App {
         drop(store);
         *self.assigned_jobs.lock().unwrap() = group.iter().map(|job| job.id.clone()).collect();
         self.assigned.store(true, Ordering::Release);
-        self.pictures.make_way();
+        self.make_way();
         let specs: Vec<_> = group
             .iter()
             .map(|job| {
@@ -696,7 +720,19 @@ fn read_json(path: &Path) -> Result<Value> {
     Ok(serde_json::from_slice(&fs::read(path)?)?)
 }
 fn saved_settings() -> Value {
-    acemusic::settings::read()
+    with_installed_sheetsage(acemusic::settings::read())
+}
+
+/// Setup installs the score reader for covers beside the models. A models folder that is
+/// chosen again brings it along, although no setting names it yet.
+fn with_installed_sheetsage(mut saved: Value) -> Value {
+    if saved["sheetsage2"].as_str().unwrap_or("").is_empty()
+        && let Some(models) = saved["models"].as_str().map(PathBuf::from)
+        && acemusic::addons::sheet_ready(&models)
+    {
+        saved["sheetsage2"] = json!(models.join("sheetsage2"));
+    }
+    saved
 }
 fn write_settings(values: &Value) -> Result<()> {
     Ok(acemusic::settings::merge(values)?)
@@ -1222,6 +1258,9 @@ fn serve_once(
         restart: AtomicBool::new(false),
         separations: stems::Running::default(),
         pictures: pictures::Pictures::default(),
+        local_ai: local_ai::LocalAi::new(port),
+        writer: writer::Writer::default(),
+        encoder: encoder::Encoder::default(),
     });
     let mut arguments = vec![
         "--out".into(),
@@ -1263,6 +1302,7 @@ fn serve_once(
     archive::clear(&app.root, std::time::Duration::ZERO);
     assistants::refresh();
     visuals::clear(&app.root);
+    visuals::clear(&app.projects());
     let weak = Arc::downgrade(&app);
     let engine = Engine::spawn(
         runtime.executor,
@@ -1317,8 +1357,10 @@ fn serve_once(
         false
     });
     eprintln!("acemusic Rust service at {}", address::url(port));
+    stage::set_port(port);
     let result = api::serve(listener, app.clone());
     app.closing.store(true, Ordering::Release);
+    stage::close();
     if matches!(scheduler.join(), Ok(true)) {
         *switch_failure = Some(
             app.info.lock().unwrap()["lora_error"]

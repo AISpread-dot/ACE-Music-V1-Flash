@@ -1,8 +1,8 @@
 ---
 name: acemusic
-description: Generates full songs (48 kHz stereo, up to 10 minutes) on the local machine with ACE Music V1 Flash, from a text description and optional lyrics, through the `acemusic` command line. Also covers an existing song (keeps its melody and chords, changes style and voice), regenerates a song from a point, separates a song into stems (vocals, drums, bass and others), changes the singer's voice or clones a voice from a recording, draws cover art for a song, makes a music video (MP4) of a song, and manages the local song library (upload, list, show, export, edit). Use when the user asks to make, compose, generate or cover a song or instrumental, to make a music video, to change or clone the voice in a song, or to manage ACE Music songs. Not for editing existing audio files (mixing, trimming, effects), speech or text to speech.
+description: Generates full songs (48 kHz stereo, up to 10 minutes) on the local machine with ACE Music V1 Flash, from a text description and optional lyrics, through the `acemusic` command line. Also covers an existing song (keeps its melody and chords, changes style and voice), regenerates a song from a point, separates a song into stems (vocals, drums, bass and others), changes the singer's voice or clones a voice from a recording, draws cover art for a song, makes a music video (MP4) of a song, edits a film on many tracks (songs, stems, videos, pictures, texts, sounds and pictures drawn by code; speech, sounds, pictures and videos made on the timeline), alone or with several agents at once, and manages the local song library (upload, list, show, export, edit). Use when the user asks to make, compose, generate or cover a song or instrumental, to make a music video, to edit or cut a video or film project, to change or clone the voice in a song, or to manage ACE Music songs. Not for text to speech.
 metadata:
-  version: "0.4.1"
+  version: "0.4.3"
   repository: https://github.com/ACE-Music/ACE-Music-V1-Flash
 ---
 
@@ -113,6 +113,90 @@ For a film of generated scenes instead, a video model makes clips of five second
 
 Spin (new songs one after another) runs in the web page; there is no command for it.
 
+## Edit a film on many tracks
+
+A project holds tracks of picture, sound and text. The person can have it open in the page while you work: they see each change as it is made, with your name on it, and can change things too. Nothing needs a screen or a mouse.
+
+```sh
+acemusic project new --name "Trailer" --song ID --json      # begin with a library song; the id is in the result
+acemusic project add PROJECT clip.mp4                       # a video, picture or sound file
+acemusic project edit PROJECT changes.json --by Cutter --note "Rough cut" --json
+acemusic project make PROJECT "The harbour wakes before the town." --kind speech --start 2 --by Voice
+acemusic project look PROJECT --by Cutter -o look.jpg       # frames of the film side by side, each with its time
+acemusic project show PROJECT --json                        # tracks, clips, files, revision, who is at work
+acemusic project export PROJECT -o film.mp4
+```
+
+`changes.json` is a list. All of it is done, or none of it and the error says why:
+
+```json
+[{"op": "place", "source": {"kind": "video", "file": "clip.mp4"}, "start": 0, "length": 6, "as": "a"},
+ {"op": "place", "source": {"kind": "theme", "id": "ocean"}, "start": "after:$a", "length": 4, "join": {"id": "dissolve", "length": 0.5}},
+ {"op": "place", "source": {"kind": "text", "text": "First light", "style": "title"}, "start": 1, "length": 3},
+ {"op": "split", "clip": "$a", "at": 3.2, "as": "b"},
+ {"op": "set", "clip": "$b", "scale": 1.2, "contrast": 1.1}]
+```
+
+- Times are seconds, or `"end"`, `"after:CLIP"`, `"before:CLIP"`. A clip is named by its id, or by `$name` when an earlier change of the same list made it `as` that name.
+- `place` needs a `source`: `song` or `stem` (`id`, `stem`), `video`, `image` or `audio` (`file`), `theme` (`id`; `acemusic video --list` prints them), `effect` (`id`), `text` (`text`, `style`: title, caption, outline, sing, neon, serif, type) or `code`. Without `track` it goes where there is room.
+- `swap` (`source`), `split`, `move` (`to` or `by`, `track`), `trim` (`start`, `end`), `remove` (`ripple` closes the gap), `gap` (opens or closes time), `track` (`add`: text, effect, picture or sound; `above` or `below` another track; or change `volume`, `pan`, `mute`, `solo`, `hidden`, `eq`, `squeeze`, `space`), `project` (`name`, `shape`, `fps`, `volume`).
+- Tracks are listed from the topmost layer down. An `effect` clip changes every layer under its track while it lasts: grade, blur, mosaic, glow, sharpen, vignette, mono, negative, film, vhs, leak, halftone, split, glitch, shake, pulse, flash, radial, wave, mirror, kaleido. `amount` (0 to 1) is its strength; shake, pulse and flash follow the song unless `beat` is false.
+- Any clip or effect takes a `mask`: `{"shape": "circle", "x": 0, "y": 0, "w": 0.7, "h": 0.7, "feather": 0.1, "invert": false}`. Shapes: linear, band, circle, box, heart, star; `x` and `y` are parts of the clip from its middle, `w` and `h` parts of its shorter side. `blend` is one of screen, add, lighten, multiply, darken, overlay, soft, difference. `flipX` and `flipY` mirror a picture.
+- `set` changes looks and sound: `volume`, `fadeIn`, `fadeOut`, `speed`, `x`, `y`, `scale`, `angle`, `opacity`, `fit`, `crop`, `bright`, `contrast`, `color`, `enter` and `leave` (how a clip comes and goes for the time of `fadeIn` and `fadeOut`: fade, soft, grow, shrink, toleft, toright, toup, todown, spin, pop), `loop` (`id`: sway, breathe, shake, turn, float, blink; `length`), `keys` for movement (`{"scale": [[0, 1], [4, 1.3]]}`).
+- `speed` is from 0.1 to 100. `curve` is a speed that changes: montage, hero, bullet, jump, flashin, flashout, or points `[[0, 1], [0.5, 4], [1, 1]]` of [part of the clip, speed from 0.1 to 10]. The sound keeps its pitch up to 4 times; `pitch: true` lets it follow. `beats` is a list of seconds of the film on a song, sound or video; `show` gives those that are marked.
+- A mask of the shape `pen` has `points`: 3 to 40 of `[x, y]`, or `[x, y, in x, in y, out x, out y]` for a bend, in parts of the clip's shorter side from its middle.
+- `compound` (`clips`, `name`) makes one clip of some, with tracks of its own; it takes the same looks as a video. `inside` (`clip`, `ops`) changes what is in it, with times that begin at the compound's own start; every copy changes along. `dissolve` (`clip`) puts it back on the tracks. `show` lists what is in it under `inside`.
+- `acemusic project captions PROJECT --by NAME` writes down what is said, with `--lyrics` what is sung, as texts on a track of their own (`--clip`, `--language`, `--clear`).
+- `join` is the transition from the clip that ends where this one begins: `{"id": "dissolve", "length": 0.5}`. Half of it lies on each clip and neither gets shorter. Ids: dissolve, black, white, blur, near, far, left, right, up, down, spin, cover, coverup, wipe, wipeleft, circle, blinds, tear, cells. Where there is a gap there is no transition.
+- Look after each group of changes, at the times they touch (`--at 3.1,3.3,6`). `--dry-run` says what would happen. `undo --by NAME` takes back your own last change and leaves the others' work.
+
+### Speech, sounds, music, pictures and videos made on the timeline
+
+`make` asks a model of this computer, or an online one, for a clip and puts it where it is wanted. Its place is taken at once, so others can go on around it; when it is ready it is there.
+
+```sh
+acemusic project make PROJECT                               # which models are here: speech, sound, picture, video, music
+acemusic project make PROJECT storyboard.json --by Visuals --no-wait --json
+acemusic project make PROJECT --clip CLIP "Other words"     # make a clip again; without words, another try
+```
+
+```json
+[{"kind": "picture", "text": "A red boat in a harbour at dawn, wide shot", "start": 0, "as": "boat"},
+ {"kind": "video", "text": "The boat leaves the harbour, slow push in", "from": "$boat", "as": "leaves"},
+ {"kind": "video", "text": "The boat reaches open water", "from": "$leaves"},
+ {"kind": "speech", "text": "Every morning the harbour wakes before the town.", "start": 1},
+ {"kind": "sound", "text": "gulls and water against wood", "seconds": 8, "start": 0}]
+```
+
+- Clips of one list follow each other on a track unless they have a `start`. Speech is as long as its words; the lines after it move along. `seconds` is for the others.
+- `from` sets what a video begins with: a time of the film, a picture file of the project, or `$name` of an earlier clip of the list, also one that is still being made. After a video it goes on from its last frame, which keeps people and places alike from shot to shot. `last` is what it ends with, for models that can.
+- `make` waits until all are done; with `--no-wait` it returns at once, and `show` lists what is being made and what failed. `--cancel CLIP` stops one.
+- Every try stays among the files. `{"op": "swap", "clip": ID, "source": {"kind": "video", "file": "name (2)"}}` puts another one in its place and keeps its looks.
+- Models that run online are billed to the user. Without `--paid` they are refused: tell the user what will be made, and use it only after a clear yes.
+
+### Pictures drawn by code
+
+A `code` clip is JavaScript that draws the frame of any moment, so it can be cut, moved and changed like a video:
+
+```json
+{"op": "place", "source": {"kind": "code", "name": "pulse", "code": "function draw(canvas, at) { const page = canvas.getContext('2d'); page.fillStyle = '#0b0d14'; page.fillRect(0, 0, at.width, at.height); page.fillStyle = '#ff8f3f'; page.beginPath(); page.arc(at.width / 2, at.height / 2, at.height * (0.1 + 0.2 * at.sound.bass), 0, 7); page.fill(); }"}, "start": 0, "length": 8}
+```
+
+- `at` has `time` and `seconds` (of the clip), `progress` (0 to 1), `frame`, `fps`, `width`, `height` and `sound` (`level`, `bass`, `mid`, `high`, `beat`, each about 0 to 1, of the song under the clip). `setup(canvas, at)` runs once before. `clamp`, `lerp`, `ease` and `random(n)` are there. The canvas also gives `webgl2` for shaders.
+- Draw from `at` alone, never from the frame before: frames are asked for in any order. `Math.random()` gives the same numbers for the same frame. Use sizes relative to `at.width` and `at.height`.
+- It runs apart from everything: no network, files or page. Put pictures and videos on tracks of their own. An error in the program comes back from `look`.
+- For a film rendered by another program (Blender, Python, Three.js), render an MP4 and `add` it.
+
+### Several agents on one film
+
+Give each agent a part, its own `--by` name, and tracks or a stretch of time of its own; they work at the same time on the same project.
+
+1. One agent makes the project, writes the plan (sections, mood, who does what) and adds the files. The others `join PROJECT --by NAME --doing "Titles"`.
+2. Usual parts: **Cutter** (which picture when, on the beat), **Titles** (texts and lyrics), **Visuals** (code clips, themes, generated pictures), **Sound** (voices, effects, levels, fades, stems), **Reviewer** (only looks, and tells the others what to change, with times).
+3. Everybody reads `show` first and passes its `revision` as `--base`. Changes to different clips are all kept. When somebody else has changed the same clip since, the change is refused and the reply shows the clip as it is now: decide again, do not repeat it blindly.
+4. `look` is shared: agents who ask for the same times get the same picture at once. `changes PROJECT --since N` tells who did what.
+5. The Reviewer looks at the whole film before `export`.
+
 ## Change or reuse songs
 
 | Task | Command |
@@ -124,6 +208,8 @@ Spin (new songs one after another) runs in the web page; there is no command for
 | Keep the first 30 s, write the rest again | `acemusic retake ID --at 30 -o new.flac` |
 | Write 28 to 33 s again, with changed words | `acemusic replace ID --from 28 --to 33 --lyrics-file words.txt -o new.flac` |
 | Insert 8 s of music, or cut a part out | `acemusic replace ID --from 46 --to 46 --length 8`, `acemusic replace ID --from 30 --to 46 --length 0` |
+| The same song in another style | `acemusic remix ID "drum and bass, chopped breakbeats, reese bass, no guitars" --bpm 174 -o new.flac`; `--melody-only` frees the chords |
+| A new song with the singer or style of another | `acemusic run "…" --lyrics-file words.txt --voice ID -o new.flac`; `--style ID`, with `--style-as slot`, `turn` or `both`. Both take a file too |
 | Save audio again, another format | `acemusic export ID -o song.mp3` |
 | Add an audio file to the library | `acemusic upload song.mp3 --json` (title and lyrics come from its tags) |
 | Write an uploaded song's description or lyrics | `acemusic edit ID --description "…" --lyrics-file words.txt` |
