@@ -168,6 +168,169 @@ class NativeService(unittest.TestCase):
             self.call(f"/api/sessions/{branch['id']}/encode", {})
         self.assertIn("Only an uploaded song", refused.exception.read().decode())
 
+    def test_a_language_model_on_this_computer_writes_and_edits(self):
+        asked, answers = [], []
+
+        class Ollama(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def reply(self, *parts):
+                self.send_response(200)
+                self.end_headers()
+                for part in parts:
+                    self.wfile.write(json.dumps(part).encode() + b"\n")
+
+            def do_GET(self):
+                able = ["completion", "tools"]
+                self.reply(
+                    {
+                        "models": [
+                            {"name": "small", "capabilities": able, "details": {"context_length": 32768}},
+                            {"name": "far:cloud", "capabilities": able, "remote_host": "https://example.com"},
+                        ]
+                    }
+                )
+
+            def do_POST(self):
+                data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                if self.path != "/api/chat" or not data.get("messages"):
+                    return self.reply({})
+                asked.append(data)
+                message = answers.pop(0)
+                self.reply({"message": message, "done": False}, {"message": {"content": ""}, "done": True})
+
+        def call(name, **given):
+            return {"content": "", "tool_calls": [{"function": {"name": name, "arguments": given}}]}
+
+        ollama = ThreadingHTTPServer(("127.0.0.1", 0), Ollama)
+        threading.Thread(target=ollama.serve_forever, daemon=True).start()
+        self.addCleanup(ollama.server_close)
+        self.addCleanup(ollama.shutdown)
+        self.stop()
+        self.env["OLLAMA_HOST"] = f"127.0.0.1:{ollama.server_port}"
+        self.start()
+        address = f"http://127.0.0.1:{ollama.server_port}"
+        servers = self.call("/api/language")["servers"]
+        found = next(one for one in servers if one["address"] == address)
+        self.assertEqual([model["id"] for model in found["models"]], ["small"])  # nothing that runs elsewhere
+        chosen = self.call("/api/language", {"server": address, "model": "small"})["chosen"]
+        self.assertEqual(chosen["model"], "small")
+
+        def talk(place, text, **more):
+            self.call("/api/assistant", {"place": place, "text": text, **more})
+            self.wait(lambda: self.call(f"/api/assistant?place={place}")["state"] == "", timeout=20)
+            return self.call(f"/api/assistant?place={place}")
+
+        answers.append({"content": "Folk, 90 BPM.\n---\n[Verse]\nSnow"})
+        said = talk("write", "a song about snow", caption="old words")
+        self.assertIsNone(said["error"])
+        self.assertEqual(said["messages"][-1]["text"], "Folk, 90 BPM.\n---\n[Verse]\nSnow")
+        self.assertIn("old words", json.dumps(asked[-1]["messages"]))
+        self.assertFalse(asked[-1].get("tools"))
+
+        film = {"version": 1, "name": "Film", "width": 1920, "height": 1080, "fps": 30, "volume": 1,
+                "tracks": [], "clips": []}
+        project = self.call("/api/projects", {"project": film})["id"]
+        answers += [
+            call("place", kind="text", what="Hello", length=3),
+            call("change", clips=["nothing"], length=5),
+            {"content": "The title is there."},
+        ]
+        said = talk(project, "add a title", at=1.5, selected=[])
+        self.assertIsNone(said["error"])
+        steps = [(one["name"], one["state"]) for one in said["messages"] if one["role"] == "step"]
+        self.assertEqual(steps, [("edit_project", "done"), ("edit_project", "failed")])
+        self.assertEqual(said["messages"][-1]["text"], "The title is there.")
+        # What went wrong is told to the model, and it never sees a field of another project or of money.
+        self.assertIn("Use trim", json.dumps(asked[-1]["messages"]))
+        fields = [set(tool["function"]["parameters"]["properties"]) for tool in asked[-1]["tools"]]
+        self.assertFalse(set().union(*fields) & {"project", "paid", "folder"})
+        clips = self.call(f"/api/projects/{project}")["project"]["clips"]
+        self.assertEqual([clip["source"].get("text") for clip in clips], ["Hello"])
+
+        answers += [call("trim", clip="nothing", end=1)] * 6
+        said = talk(project, "again")
+        self.assertIn("could not do this", said["error"])
+        self.assertFalse(answers)
+        self.assertEqual(self.call("/api/assistant", {"place": project, "clear": True})["messages"], [])
+        with self.assertRaises(urllib.error.HTTPError):
+            self.call("/api/assistant?place=../secrets")
+
+    def write(self, text, **more):
+        self.call("/api/assistant", {"place": "write", "text": text, **more})
+        self.wait(lambda: self.call("/api/assistant?place=write")["state"] == "", timeout=20)
+        return self.call("/api/assistant?place=write")
+
+    def test_the_writing_engine_runs_a_downloaded_model_and_ends_with_the_service(self):
+        catalog = json.loads((ROOT / "src/crates/acemusic/assets/writers.json").read_text())
+        weights = self.root / "models" / "llama.cpp"
+        weights.mkdir(parents=True)
+        file = catalog["models"]["qwen3.5-9b"]["files"][0]
+        with (weights / file["path"].rsplit("/", 1)[-1]).open("wb") as weight:
+            weight.truncate(file["size"])  # a hole: only its length is looked at
+        engine, started = self.root / "llama-server", self.root / "llama.jsonl"
+        engine.write_text(f"""#!{sys.executable}
+import json, os, sys
+from http.server import BaseHTTPRequestHandler, HTTPServer
+def note(**what):
+    with open({str(started)!r}, "a") as log:
+        log.write(json.dumps(what) + "\\n")
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args): pass
+    def do_GET(self):
+        self.send_response(200); self.end_headers(); self.wfile.write(b'{{"status": "ok"}}')
+    def do_POST(self):
+        allowed = self.headers["Authorization"] == "Bearer " + os.environ["LLAMA_API_KEY"]
+        asked = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        note(asked=asked)
+        self.send_response(200 if allowed else 401); self.end_headers()
+        for part in ("Folk, 90 BPM.", "\\n---\\n[Verse]\\nSnow"):
+            self.wfile.write(b"data: " + json.dumps(dict(choices=[dict(delta=dict(content=part))])).encode() + b"\\n\\n")
+        self.wfile.write(b"data: [DONE]\\n\\n")
+note(pid=os.getpid(), args=sys.argv[1:], setting=os.environ.get("LLAMA_ARG_CTX_SIZE"))
+HTTPServer(("127.0.0.1", int(sys.argv[sys.argv.index("--port") + 1])), Handler).serve_forever()
+""")
+        engine.chmod(0o755)
+        self.stop()
+        # Nothing of another program: neither its servers nor its settings.
+        self.env.update(ACEMUSIC_LLAMA_SERVER=str(engine), LLAMA_ARG_CTX_SIZE="1", OLLAMA_HOST="127.0.0.1:9")
+        self.start("--models", str(self.root / "models"))
+        language = self.call("/api/language")
+        self.assertEqual(language["chosen"]["model"], "qwen3.5-9b")
+        here = [name for name, card in language["library"]["models"].items() if card["here"]]
+        self.assertEqual(here, ["qwen3.5-9b"])
+        self.assertFalse(started.exists())  # not before there is something to write
+        said = self.write("a song about snow")
+        self.assertIsNone(said["error"])
+        self.assertEqual(said["messages"][-1]["text"], "Folk, 90 BPM.\n---\n[Verse]\nSnow")
+        self.write("warmer", want="caption", caption="Folk")
+        notes = [json.loads(line) for line in started.read_text().splitlines()]
+        self.assertEqual(["pid" in note for note in notes], [True, False, False])  # one start for both
+        self.assertIsNone(notes[0]["setting"])
+        self.assertNotIn("0.0.0.0", notes[0]["args"])
+        self.stop()
+
+        def ended():
+            try:
+                os.kill(notes[0]["pid"], 0)
+            except ProcessLookupError:
+                return True
+            return False
+
+        self.wait(ended)
+
+    def test_ace_step_writes_the_words_of_its_own_songs(self):
+        self.stop()
+        self.env.update(FAKE_MODEL="ace-step-1.5", OLLAMA_HOST="127.0.0.1:9")
+        self.start()
+        chosen = self.call("/api/language")["chosen"]
+        self.assertEqual((chosen["model"], chosen["edits"], chosen["tools"]), ("ace-step-1.5", False, False))
+        said = self.write("夏天的末班车", locale="zh")
+        self.assertEqual(said["messages"][-1]["text"], "About 夏天的末班车, zh.\n---\n[Verse]\nWritten")
+        said = self.write("shorter", want="lyrics", lyrics="[Verse]\nMine")
+        self.assertIn("cannot change them", said["error"])
+
     def test_logs_are_read_and_exported_without_personal_facts(self):
         self.assertFalse(self.call("/api/logs")["available"])  # its log goes to this terminal
         self.stop()
@@ -362,7 +525,7 @@ class NativeService(unittest.TestCase):
 
     def test_applied_model_precision_is_saved_for_the_next_start(self):
         settings = self.root / "config/acemusic/settings.json"
-        self.call("/api/desktop", {"close_to_tray": True})
+        self.call("/api/desktop", {"minimized": "player"})
         request = urllib.request.Request(
             f"http://127.0.0.1:{self.port}/api/model/initialize",
             data=json.dumps({"weight_bits": 16}).encode(),
@@ -373,7 +536,39 @@ class NativeService(unittest.TestCase):
         self.wait(lambda: json.loads(settings.read_text()).get("mlx_bits") == 16)
         self.assertEqual(self.call("/api/info")["flash_precision"], "BF16")
         # Other saved settings are kept.
-        self.assertTrue(json.loads(settings.read_text())["close_to_tray"])
+        self.assertEqual(json.loads(settings.read_text())["minimized"], "player")
+
+    def test_the_source_of_downloads_is_kept(self):
+        self.assertEqual(self.call("/api/downloads"), {"source": "auto"})
+        for wrong in ({}, {"source": "https://example.org"}, {"source": None}):
+            with self.assertRaises(urllib.error.HTTPError) as error:
+                self.call("/api/downloads", wrong)
+            self.assertEqual(error.exception.code, 400)
+        self.assertEqual(self.call("/api/downloads", {"source": "mirror"}), {"source": "mirror"})
+        self.assertEqual(self.call("/api/downloads"), {"source": "mirror"})
+
+    def test_a_pet_is_drawn_three_times_and_then_stays(self):
+        def refused(data):
+            with self.assertRaises(urllib.error.HTTPError) as error:
+                self.call("/api/desktop", data)
+            self.assertEqual(error.exception.code, 400)
+        self.assertEqual(self.call("/api/desktop"), {"minimized": "pet", "pet": None})
+        look = {"size": "s", "colour": "mint"}
+        for wrong in ({}, {"minimized": "tray"}, {"pet": "cat"}, {"pet": {"id": "cat"}}, {"pet": {"id": "../cat", "shiny": False, "look": look}},
+                      {"pet": {"id": "cat", "shiny": 1, "look": look}}, {"pet": {"id": "cat", "shiny": False, "look": {"size": "<b>"}}}):
+            refused(wrong)
+        numbers = set()
+        for left, name in ((2, "cat"), (1, "owl"), (0, "bat")):
+            pet = self.call("/api/desktop", {"pet": {"id": name, "shiny": left == 1, "look": look, "number": "mine", "left": 9}})["pet"]
+            self.assertEqual((pet["id"], pet["shiny"], pet["look"], pet["left"]), (name, left == 1, look, left))
+            self.assertRegex(pet["number"], r"^[2-9A-HJKMNP-TV-Z]{4}-[2-9A-HJKMNP-TV-Z]{4}$")
+            self.assertRegex(pet["born"], r"^20\d\d-\d\d-\d\dT")
+            numbers.add(pet["number"])
+        self.assertEqual(len(numbers), 3)
+        refused({"pet": {"id": "cat", "shiny": True, "look": look}})
+        self.stop()
+        self.start()
+        self.assertEqual(self.call("/api/desktop")["pet"], pet)
 
     def test_restart_preserves_queued_song_without_running_it_at_another_depth(self):
         jobs = self.call("/api/sessions", dict(caption="Same depth", duration=10, batch=2))
@@ -572,6 +767,119 @@ class NativeService(unittest.TestCase):
             self.assertIn("Night%20%E5%A4%9C.mp4", reply.headers["Content-Disposition"])
             self.assertEqual(reply.read(), piece * 2)
 
+    def test_a_project_is_changed_by_two_writers_and_keeps_its_files(self):
+        project = dict(version=1, name="Film 夜", width=1920, height=1080, fps=30, volume=1, clips=[],
+                       tracks=[dict(id="p", kind="picture"), dict(id="s", kind="sound")])
+        key = self.call("/api/projects", dict(project=project))["id"]
+        clip = lambda name, start: dict(id=name, track="p", start=start, length=48000, source=dict(kind="theme", id="x"))
+        self.assertEqual(self.call(f"/api/projects/{key}", dict(base=1, by="agent", clips=dict(a=clip("a", 0))))["revision"], 2)
+        # The page has not seen the agent's change; another clip is no conflict, the same one is.
+        self.assertEqual(self.call(f"/api/projects/{key}", dict(base=1, clips=dict(b=clip("b", 48000)))), dict(revision=3, merged=True))
+        with self.assertRaises(urllib.error.HTTPError) as late:
+            self.call(f"/api/projects/{key}", dict(base=1, clips=dict(a=None)))
+        with late.exception as reply:
+            self.assertEqual(reply.code, 409)
+            self.assertEqual(json.load(reply)["conflicts"], ["clips/a"])
+        self.assertEqual([change["by"] for change in self.call(f"/api/projects/{key}/changes?since=1")["changes"]], ["agent", "page"])
+
+        base = f"http://127.0.0.1:{self.port}/api/projects/{key}"
+        name, piece = "0a" * 16 + ".mp4", bytes(range(256)) * 1024
+        for query, body in (("at=0", piece), (f"finish={len(piece)}", b"")):
+            urllib.request.urlopen(urllib.request.Request(f"{base}/media?file={name}&{query}", body), timeout=5).close()
+        ask = lambda span: urllib.request.Request(f"{base}/media?file={name}", headers={"Range": span})
+        with urllib.request.urlopen(ask("bytes=250-259"), timeout=5) as reply:
+            self.assertEqual((reply.status, reply.headers["Content-Range"], reply.headers["Content-Length"]),
+                             (206, f"bytes 250-259/{len(piece)}", "10"))
+            self.assertEqual(reply.read(), piece[250:260])
+        with self.assertRaises(urllib.error.HTTPError) as beyond:
+            urllib.request.urlopen(ask(f"bytes={len(piece)}-"), timeout=5)
+        with beyond.exception as reply:
+            self.assertEqual(reply.code, 416)
+
+        self.stop()
+        self.start()
+        saved = self.call("/api/projects")["projects"]
+        self.assertEqual([(one["id"], one["name"], one["length"], one["clips"]) for one in saved], [(key, "Film 夜", 96000, 2)])
+        self.assertEqual((saved[0]["face"]["kind"], saved[0]["face"]["id"]), ("theme", "x"))
+        self.call(f"/api/projects/{key}/delete", {})
+        self.assertEqual(self.call("/api/projects"), {"projects": []})
+
+    @unittest.skipIf(sys.platform == "win32", "the stand-in for sd-cli is a script")
+    def test_clips_are_made_on_the_timeline(self):
+        self.with_picture_engine("flux2-klein")
+        project = dict(version=1, name="Film", width=1080, height=1920, fps=30, volume=1, clips=[],
+                       tracks=[dict(id="p", kind="picture"), dict(id="s", kind="sound")])
+        key = self.call("/api/projects", dict(project=project))["id"]
+        make, clips = f"/api/projects/{key}/make", lambda: {clip["id"]: clip for clip in self.call(f"/api/projects/{key}")["project"]["clips"]}
+        jobs = lambda: self.call(make)["jobs"]
+        can = self.call(make)
+        self.assertEqual(([model["id"] for model in can["picture"]], can["speech"], can["music"]["ready"]), (["flux2-klein"], [], True))
+
+        def refused(body):
+            with self.assertRaises(urllib.error.HTTPError) as caught:
+                self.call(make, body)
+            with caught.exception as error:
+                return json.load(error)["error"]
+
+        self.assertIn("Install a speech model", refused(dict(kind="speech", text="Hello")))
+        self.assertIn("Unknown style", refused(dict(kind="picture", text="A ship", style="none")))
+        self.assertIn("does not belong to a picture", refused(dict(kind="picture", text="A ship", voice="alba")))
+        self.assertIn("Clip 2", refused(dict(items=[dict(kind="picture", text="A ship"), dict(kind="picture", text="")])))
+        self.assertEqual(clips(), {}, "all of a request or none of it")
+
+        # Both have their places at once, one after the other, and are filled in turn.
+        hold = self.root / "hold"
+        hold.touch()
+        made = self.call(make, dict(by="Painter", items=[dict(kind="picture", text="A ship", start=2, seconds=3), dict(kind="picture", text="A gull")]))["clips"]
+        waiting = [clips()[one] for one in made]
+        self.assertEqual([(clip["start"], clip["length"], clip["source"]["kind"]) for clip in waiting], [(96000, 144000, "pending"), (240000, 240000, "pending")])
+        self.wait(lambda: [job["state"] for job in jobs()] == ["making", "waiting"])
+        self.wait(lambda: self.drawn())
+        self.assertEqual({job["by"] for job in self.call(f"/api/projects/{key}/changes?since=0")["making"]}, {"Painter"})
+        # The second is moved meanwhile, and one that is being drawn is stopped.
+        self.call(f"/api/projects/{key}/edits", dict(by="Cutter", ops=[dict(op="move", clip=made[1], to=20)]))
+        self.call(make, dict(cancel=made[0]))
+        hold.unlink()
+        self.wait(lambda: not jobs())
+        self.assertEqual(list(clips()), [made[1]])
+        clip = clips()[made[1]]
+        self.assertEqual((clip["start"], clip["source"]["kind"], clip["source"]["name"], clip["source"]["made"]["model"]), (960000, "image", "A gull", "flux2-klein"))
+        arguments = self.drawn()[-1]
+        self.assertEqual(arguments[arguments.index("--prompt") + 1], "A gull", "words somebody wrote are drawn as they are")
+        self.assertLess(int(arguments[arguments.index("--width") + 1]), int(arguments[arguments.index("--height") + 1]))
+        with urllib.request.urlopen(f"http://127.0.0.1:{self.port}{clip['source']['url']}") as reply:
+            self.assertEqual(reply.read(), b"jpeg of A gull")
+
+        # Another try stays beside the first; one that fails leaves what is there.
+        self.call(make, dict(clip=made[1], text="A white gull"))
+        self.wait(lambda: not jobs())
+        files = self.call(f"/api/projects/{key}/files")["files"]
+        self.assertEqual([(file["name"], file["group"]) for file in files], [("A gull", clip["source"]["group"]), ("A white gull (2)", clip["source"]["group"])])
+        self.call(make, dict(clip=made[1], text="unlucky"))
+        self.wait(lambda: [job["state"] for job in jobs()] == ["failed"])
+        self.assertIn("out of memory", jobs()[0]["error"])
+        self.assertEqual(clips()[made[1]]["source"]["name"], "A white gull (2)")
+        done = self.call(f"/api/projects/{key}/edits", dict(ops=[dict(op="swap", clip=made[1], source=dict(kind="image", file="A gull"))]))
+        self.assertEqual(done["changed"][0]["name"], "A gull")
+
+        # Music is a song of the library, and takes the length it has.
+        [song] = self.call(make, dict(kind="music", text="audible", seconds=0.5, start=0))["clips"]
+        self.wait(lambda: clips()[song]["source"]["kind"] == "song")
+        source = clips()[song]["source"]
+        self.assertEqual(clips()[song]["length"], source["length"])
+        self.assertEqual(self.call(f"/api/sessions/{source['id']}")["status"], "complete")
+
+        # Begun before the service was started anew: its place waits, and it can be made then.
+        hold.touch()
+        [late] = self.call(make, dict(kind="picture", text="A lighthouse", start=40))["clips"]
+        self.wait(lambda: jobs()[-1]["state"] == "making")
+        self.stop()
+        hold.unlink()
+        self.start("--models", str(self.root / "models"))
+        self.assertEqual((jobs(), clips()[late]["source"]["kind"]), ([], "pending"))
+        self.call(make, dict(clip=late))
+        self.wait(lambda: clips()[late]["source"]["kind"] == "image")
+
     def test_chosen_songs_download_as_one_archive(self):
         keys = [
             self.call("/api/sessions", dict(caption=caption, lyrics="", duration=0.1))["id"]
@@ -614,7 +922,7 @@ class NativeService(unittest.TestCase):
             "for step in range(1, steps + 1):\n"
             "    print(f'  |==>  | {step}/{steps} - 3.2it/s', end='\\r', flush=True)\n"
             "    while (root / 'hold').exists() and step == 2: time.sleep(0.02)\n"
-            "if 'unlucky' in prompt: sys.exit(print('\\n[E] out of memory --- main.cpp:1') or 0)\n"
+            "if 'unlucky' in prompt: sys.exit('[E] out of memory --- main.cpp:1')\n"
             "empty = 'overflow' in prompt and '--linear-scale' not in sys.argv\n"
             "pathlib.Path(sys.argv[sys.argv.index('--output') + 1]).write_bytes(\n"
             "    b'\\xff\\xd8' + bytes(9000) if empty else b'jpeg of ' + prompt.encode())\n"
@@ -1515,6 +1823,26 @@ class NativeService(unittest.TestCase):
             return True
 
         self.wait(gone)
+
+    def test_the_audio_encoder_is_downloaded_beside_the_running_service(self):
+        self.stop()
+        # Nothing answers there: the download goes on trying until it is stopped.
+        self.env["HF_ENDPOINT"] = "http://127.0.0.1:9"
+        self.start("--models", str(self.root / "models"))
+        state = self.call("/api/encoder")
+        self.assertFalse(state["installed"])
+        self.assertGreater(state["download"], 4_000_000_000)
+        self.assertIsNone(state["install"])
+        for _ in range(2):  # a second page that asks follows the same download
+            state = self.call("/api/encoder", dict(install=True))
+            self.assertEqual(state["install"]["status"], "running")
+        self.assertEqual(state["install"]["bytes"], state["download"])
+        self.assertEqual(self.call("/api/info")["readiness"], "ready")
+        self.call("/api/encoder", dict(cancel=True))
+        self.wait(lambda: self.call("/api/encoder")["install"]["status"] == "cancelled")
+        with self.assertRaises(urllib.error.HTTPError) as error:
+            self.call("/api/encoder", {})
+        self.assertEqual(error.exception.code, 400)
 
     def test_errors_limits_static_and_invalid_metrics(self):
         with self.assertRaises(urllib.error.HTTPError) as error:

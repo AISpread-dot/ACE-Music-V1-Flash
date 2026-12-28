@@ -14,6 +14,7 @@ The service that holds the models answers HTTP on this computer. The page, the d
 - [Scores and covers](#scores-and-covers)
 - [Pictures](#pictures)
 - [Music videos](#music-videos)
+- [Projects](#projects)
 - [Stems](#stems)
 - [Library](#library)
 - [Prompts](#prompts)
@@ -227,7 +228,13 @@ curl -s -X POST $ACE/api/sessions -d '{
 | `reference_id` | text | ACE-Step 1.5 only. The full ID of a finished library song with audio, to cover it directly from the recording. Leave out `score` and `abc`. |
 | `score_octaves` | -2 to 2 | Move the vocal line of `score` by whole octaves before following it, for a cover sung by another voice: `1` lets a woman sing a man's song, `-1` the reverse. The moved score is what the song keeps. |
 | `score_semitones` | -12 to 12 | Move the whole of `score` to another key by semitones before following it: the key, every note and the chord names. A man's song is often sung by a woman a fourth or fifth higher (5 or 7). |
-| `bpm`, `keyscale`, `timesignature` | number, text, text or number | Replace the plan's tempo, key (`"B♭ major"`) and metre (`"3/4"`, or the beats per bar; `6` alone is 6/8). A score the model writes opens with the same values |
+| `score_speed` | 0.5 to 2 | Play `score` this many times faster, instead of `score_bpm`. `duration` changes with it in the same way. |
+| `score_bpm` | 30 to 300 | Play `score` at another tempo. The melody keeps the pace nearest to its own: the tempo given, half or double. `duration` is then the original song's length and changes with the tempo. |
+| `score_chords` | boolean | `false`: take the chord names out of `score`, so that the model chooses the chords |
+| `voice` | song ID | Flash only. Sing the song with the voice of this song, whose voice clip must exist (see [References](#post-apisessionsidreference)). Needs `lyrics` and `music`, refuses `score`, and turns `abc` on. |
+| `style` | song ID | Flash only. Follow the style of this song, whose style clip must exist |
+| `style_slot`, `style_turn` | boolean | Give the style clip in the prompt's reference slot (default `true`), in an earlier chat turn (default `false`), or both |
+| `bpm`, `keyscale`, `timesignature` | number, text, text or number | Replace the plan's tempo, key (`"B♭ major"`) and metre (`"3/4"`, or the beats per bar; `6` alone is 6/8). A score the model writes opens with the same values; a given `score` is moved to the given `bpm` |
 | `language` | text | The vocal language as one code such as `en` or `ko`, written into the plan |
 | `plan_caption` | text | A description that replaces the one the model writes in its plan, up to 2048 characters. The music tokens and the DiT follow it; `metadata.condition.caption_source` is then `given`. Placeholders such as `N/A` and model markers such as `</think>` are refused. |
 | `plan_caption_prompt` | boolean | `true`: after the plan, the score and music stages also read `plan_caption` in place of `caption`. Needs `plan_caption`; the description, lyrics and their headings must fit 4096 characters. Default `false`. |
@@ -374,6 +381,16 @@ An uploaded song needs a description and one `encode` first.
 
 Makes the audio latent and music tokens of an uploaded song, after which its object has `song.encoded: true`. The body is `{}`. The reply comes when the song is encoded: `checkpoint`, `frames` (25 per second), `encoder_seconds`, `tokenizer_seconds` and `seconds`. A running song finishes first. Status 400 when the [audio encoder](COVER.md#continue-or-re-render-an-uploaded-song) isn't installed.
 
+### `POST /api/sessions/{id}/reference`
+
+Makes a clip of a finished song for `voice` or `style` in a new song. `GET` on the same path returns the clips that exist.
+
+```json
+{"kind": "voice", "start": 48, "lyrics": "the words sung in the clip"}
+```
+
+`kind` is `voice` or `style`. Without `start` the service chooses the passage. A voice needs the song's separated vocal, and its words: from `lyrics`, or from the vocal's transcription ([Stems](#stems)). The reply has `start`, `end` and `seconds`, the time the encoding took, and for a voice the `lyrics`. Status 400 names what is missing.
+
 ## Scores and covers
 
 ### `POST /api/sessions/{id}/score`
@@ -411,6 +428,8 @@ Artwork and video clips made by a model with stable-diffusion.cpp. One picture o
 | `GET /api/pictures` | `models` (`id`, `name`, `license`, `size`, `download`: bytes still to fetch, `installed`, and `video` with `width`, `height` and `seconds` for a video model, and `online` (true for a model of an [online provider](APP.md#video-models-of-an-online-service), with the `provider` that would run it, `last` when a clip can end with a picture, and the `lengths` in `video`)), `providers` (each with its `models`, `key`: whether there is a key, and `preferred`: used first; the key itself is never returned), `problems` (recipes of your own that cannot be used, with the reason), `styles`, the chosen `model` and `video_model`, `install` with its progress, the installed engine `versions`, the `version` in use and the `recommended_version`, `supported` and, where there is no engine, the `reason` |
 | `GET /api/pictures/versions` | The newest published engine versions for this computer: `version`, `published`, `size`, `installed`. Asks GitHub |
 | `POST /api/pictures` `{"install": ID}`, `{"install_version": VERSION}`, `{"cancel": true}`, `{"model": ID}`, `{"version": VERSION}`, `{"provider": ID, "key": KEY}` | Downloads a model or an engine version, stops that, chooses an installed one, or keeps the key of a provider (an empty key removes it). `{"provider": ID, "prefer": true}` uses that provider first |
+| `GET /api/encoder` | The audio encoder of uploaded songs: `installed`, `download` (bytes still to fetch) and `install`, the download with its `status` (`running`, `complete`, `cancelled` or `failed`), `error`, `bytes` and `bytes_done` |
+| `POST /api/encoder` `{"install": true}`, `{"cancel": true}` | Starts or stops that download. The service goes on working meanwhile |
 | `GET /api/sessions/{id}/pictures` | The song's `pictures`, newest first, `used`, a `suggestion` (`style`, `scene`) and `status`: `idle`, `waiting` or `drawing`, with `done`, `total` and `progress`. `error` tells why the last drawing failed. `?turn=N` suggests another scene |
 | `POST /api/sessions/{id}/pictures` `{"style", "scene", "count", "shape", "model", "seed", "kind", "from", "last", "seconds", "look"}` | Begins drawing. All fields are optional; `count` is 1 to 8, `shape` is `square`, `wide` or `tall`. With `"kind": "video"` a video model makes clips: WebM on this computer, MP4 online. `from` lists the pictures they begin with and `last` is the one they end with, each the name of a picture of the song or a `data:image/jpeg;base64,` address. `seconds` is one of the model's `lengths`. A `scene` without `style` is used as it is; `look` holds words about the style only, and the scenes then come from the song |
 | `POST /api/sessions/{id}/pictures/{name}/use`, `/delete` | Makes a picture the song's cover, or deletes it |
@@ -433,6 +452,32 @@ The page draws and encodes music videos itself. The service hands it what the mo
 | `GET /api/sessions/{id}/video/edit` | `{"edit": …}`, the cuts made on the page, or `null`. `POST` saves them |
 | `POST /api/sessions/{id}/video/media?file=NAME&at=N` | Adds a picture or video to use in the film, in pieces like the film itself; `finish=N` ends it, `cancel=1` drops it, `remove=1` deletes it |
 | `GET /api/sessions/{id}/video/media` | The added files; with `?file=NAME`, one of them |
+
+## Projects
+
+The projects of [the editor](APP.md#the-editor). Times in `ops` are seconds; inside `project` they are samples at 48 kHz. Everybody who changes a project gives a name in `by`.
+
+| Request | Result |
+| --- | --- |
+| `GET /api/projects` | The projects, the one changed last first: `id`, `name`, `revision`, `updated`, `width`, `height`, `length` (samples), `clips` (how many), `film` (the song whose music video it is) |
+| `POST /api/projects` `{"project", "film"}` | Makes a project from the whole of it. Returns `id`, `revision` and `project` |
+| `GET /api/projects/{id}` | `project` with its tracks and clips, and `revision` |
+| `GET /api/projects/{id}/outline` | The project in short, for an agent: tracks, clips and `length` in seconds, `files`, `revision`, `agents` at work and `making` |
+| `POST /api/projects/{id}/edits` `{"ops", "by", "note", "base", "doing", "dry_run", "request"}` | Does all of the operations or none. `base` is the revision they were decided on; `dry_run` changes nothing; the same `request` sent twice is done once. Returns `revision`, `changed`, `removed`, `made` and `notes`. 409 with `conflicts` and `now` when somebody else has changed the same clip since |
+| `POST /api/projects/{id}` `{"base", "by", "note", "set", "tracks", "order", "clips"}` | What the page sends: new and different tracks and clips by their ids, `null` for those gone. 409 with `conflicts` as above |
+| `POST /api/projects/{id}/undo` `{"by", "revision"}` | Takes back the last change of `by`, or the one of `revision` |
+| `GET /api/projects/{id}/changes?since=N` | `changes` after revision N, each with `by` and `note`, and `revision`, `agents`, `making` |
+| `POST /api/projects/{id}/agents` `{"by", "doing"}` | Says who is at work and on what; an empty `doing` leaves. `GET` lists them |
+| `GET /api/projects/{id}/make` | What can be made here (`speech`, `sound`, `music`, `picture`, `video`, with their models) and the `jobs` |
+| `POST /api/projects/{id}/make` `{"items", "by", "paid"}` | Makes 1 to 40 clips and puts them in their places. Returns `clips` (ids) at once; follow `making`. Without `paid`, online models are refused. `{"cancel": CLIP}` stops one |
+| `GET /api/projects/{id}/look?at=1,2.5` | Frames of the film in one JPEG, at the times `at` (up to 48), or `count` of them between `from` and `to`; `width` is that of each frame |
+| `POST /api/projects/{id}/export` `{"quality", "from", "to"}` | Writes the film; `quality` is 720, 1080 or 2160. `GET` tells how far it is: `done` from 0 to 1, `finished` (bytes) or `error` |
+| `GET /api/projects/{id}/film` | The exported MP4 |
+| `POST /api/projects/{id}/media?file=NAME&at=N` | Stores a file in pieces of up to 16 MiB; `finish=N` ends it. NAME is 32 hexadecimal digits and the ending of the file. `GET` returns it |
+| `POST /api/projects/{id}/files` `{"file", "name"}` | Makes a stored file known to the project, under its own `name`. `GET` lists the files |
+| `POST /api/projects/{id}/delete` `{}` | Deletes the project and its files |
+
+The operations of `edits` and the fields of `make` are described in [the agent skill](../skills/acemusic/SKILL.md#edit-a-film-on-many-tracks). `look`, `export` and adding a video or a sound need Chrome, Edge, Chromium or Brave on the computer of the service.
 
 ## Stems
 
@@ -590,9 +635,15 @@ An optional `launch` object in the same request saves how the models run: `{"mod
 
 Set `launch.loop_depth` to 1, 2 or 3 in either mode to choose the number of passes through the recurrent block. The default is 2. For example, `{"mode":"auto","loop_depth":1}` keeps the recommended hardware settings. Saving restarts the workers to allocate each pass its own cache. `GET /api/launch` reports the effective `loop_depth` and its source. A tunnel reports the running worker’s depth in `GET /api/info`. Launch settings are managed locally on its upstream service. A service started with `--loop-depth` takes that value first, followed by `ACEMUSIC_LOOP_DEPTH`, the saved setting and the default.
 
+### `GET /api/downloads` and `POST /api/downloads`
+
+`{"source": "auto"}`: where models, engines and packages are downloaded from: `auto`, `official` or `mirror`. See [Download sources](INSTALL.md#download-sources). Saving does not restart the service.
+
 ### `GET /api/desktop` and `POST /api/desktop`
 
-`{"close_to_tray": true}`: whether closing the desktop window hides it in the tray. Saving it does not restart the service.
+What the desktop client shows while its window is minimized or closed, and the pet of this computer: `{"minimized": "pet", "pet": {"id": "cat", "shiny": false, "look": {"size": "s", "colour": "mint", "pattern": "dots", "wear": "bow"}, "number": "7F3K-92QD", "born": "2026-12-28T04:00:00+00:00", "left": 2}}`. `minimized` is `pet`, `player` or `none`. `pet` is null until the first one hatches; `left` says how often another one can still be drawn.
+
+`POST` takes `minimized`, or `pet` with `id`, `shiny` and `look`, which counts as a draw. The service gives the pet its number and birthday and refuses a fourth one. Saving does not restart the service.
 
 ### `GET /api/update` and `POST /api/update`
 
@@ -609,6 +660,8 @@ Whether a newer release of ACE Music is published. `GET` reports what is known w
 | Request | Result |
 | --- | --- |
 | `GET /api/assistants` | The assistants found on this computer: `id`, `name`, `connected`. `POST {"id": "claude", "connect": true}` gives one the skill, `false` takes it out |
+| `GET /api/language` | Language models on this computer: `servers` with their `models`, the `chosen` one, the `library` of writing models that can be downloaded and a running `pull`. `POST {"server", "model"}` chooses, `{"address"}` adds a server with the OpenAI protocol, `{"pull"}` downloads a model of the library by its ID, `{"stop": true}` ends that |
+| `GET /api/assistant?place=` | The conversation with the page's own assistant: `state`, `messages`, `draft`, `error`, `revision`. `place` is empty for the page, a project's ID for the editor, `write` for the song form; `since=REVISION` returns the state alone while nothing is new. `POST {"place", "text"}` says something, `{"agree"}` answers a question about payment, `{"stop": true}` and `{"clear": true}` end or empty it. For `write`, `want` is `caption`, `description` (in English) or `lyrics`, and without it the answer is a description, a line `---` and lyrics; `caption`, `lyrics` and `instrumental` tell what the form holds |
 
 ## Performance profile
 

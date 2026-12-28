@@ -3,6 +3,7 @@
 <h3 align="center">Loop Is All You Need for SOTA Music Generation</h3>
 <p align="center">
     <a href="https://acemusic.ai"><img src="https://img.shields.io/badge/ACE%20Music-acemusic.ai-111111" alt="ACE Music"></a>
+    <a href="https://arxiv.org/abs/2612.40640"><img src="https://img.shields.io/badge/arXiv-2612.40640-B31B1B?logo=arxiv&logoColor=white" alt="Paper"></a>
     <a href="https://huggingface.co/ACE-Music/ACE-Music-V1-Flash"><img src="https://img.shields.io/badge/Hugging%20Face-model-FFD21E?logo=huggingface&logoColor=black" alt="Hugging Face"></a>
     <a href="https://huggingface.co/spaces/ACE-Music/ACE-Music-V1-Flash"><img src="https://img.shields.io/badge/Hugging%20Face-Space-FFD21E?logo=huggingface&logoColor=black" alt="Hugging Face Space"></a>
     <a href="https://modelscope.cn/models/acemusic/ACE-Music-V1-Flash"><img src="https://img.shields.io/badge/ModelScope-model-624AFF?logo=modelscope&logoColor=white" alt="ModelScope"></a>
@@ -33,7 +34,7 @@ English · [简体中文](docs/i18n/zh/README.md) · [日本語](docs/i18n/ja/RE
 </p>
 
 <p align="center">
-  <a href="docs/APP.md#the-studio"><img src="docs/images/studio-page.png" alt="The Studio: a song split into stems on one timeline, with the bass notes open in the piano roll" width="32%"></a>
+  <a href="docs/APP.md#the-studio"><img src="docs/images/editor-stems.jpg" alt="The editor with a song taken apart: its picture above, the stems on tracks of their own, and the notes and words of the vocal below" width="32%"></a>
   <a href="docs/APP.md#spin-new-songs-one-after-another"><img src="docs/images/spin.webp" alt="Spin: start from a disc, add City Pop and a saxophone, and the next song follows" width="32%"></a>
   <a href="docs/APP.md#music-videos"><img src="docs/images/music-video.webp" alt="Scenes from one music video, drawn from the song itself" width="32%"></a>
 </p>
@@ -54,6 +55,7 @@ The desktop app supports [audio models for songs, speech and sound effects](docs
 - 📻 **Spin.** New songs one after another. Change the genre, instruments, mood, voice or lyrics while you listen. See the [Spin guide](docs/APP.md#spin-new-songs-one-after-another).
 - 🖼️ **Artwork.** Draw a song's cover on your computer with one of 39 image models. See [Artwork](docs/APP.md#artwork).
 - 🎬 **Music videos.** 41 themes drawn from the song itself, or clips made by a video model on your computer or an online service, saved as MP4 in 16:9, 9:16 or 1:1. See [Music videos](docs/APP.md#music-videos).
+- 🎞️ **One editor for everything.** Songs, stems, speech, sounds, videos, pictures and texts on as many tracks as you need, with models that make clips right on the timeline, and AI agents that can edit along. See [The editor](docs/APP.md#the-editor).
 - 🎛️ **Plan · JSON** Preview a Flash plan before making audio. Edit the description, language, tempo, key, meter and duration. Save the inputs as JSON to reuse them later.
 - 🧰 **One program for every use.** `acemusic` is a desktop app, a web page, a command line, a background service with an HTTP API, and an agent skill.
 
@@ -160,6 +162,8 @@ In **Prompts**, filter examples by source, language or style. Selecting an examp
 | `acemusic list` / `show SONG` | the library, and one song's plan, lyrics and score |
 | `acemusic retake SONG --at 30` | keep the first 30 s and write the rest again |
 | `acemusic replace SONG --from 28 --to 33` | write only that part again |
+| `acemusic remix SONG "deep house" --bpm 124` | make it again in another style |
+| `acemusic run DESCRIPTION --voice SONG --style SONG` | take the singer or the style from another song |
 | `acemusic export SONG -o song.mp3` | save a song as FLAC, MP3, WAV, AAC (`.m4a`), Opus or Ogg Vorbis (`.ogg`) |
 | `acemusic separate SONG -o stems/` | split a song into stems with an installed audio.cpp model |
 | `acemusic picture SONG` | draw artwork for a song with an installed image model |
@@ -175,7 +179,7 @@ npx skills add ACE-Music/ACE-Music-V1-Flash
 
 In Claude Code: `/plugin marketplace add ACE-Music/ACE-Music-V1-Flash`, then `/plugin install acemusic@acemusic`. For Gemini: `gemini skills install https://github.com/ACE-Music/ACE-Music-V1-Flash.git --path skills/acemusic`.
 
-In the app, **Settings** › **AI assistants** does this for ChatGPT, Claude, Cursor and Gemini CLI with one click.
+In the app, **Settings** › **AI assistants** does this for ChatGPT, Claude, Cursor and Gemini CLI with one click. The page can also [write lyrics and descriptions](docs/APP.md#write-lyrics-and-descriptions) with a language model on your computer, and the editor has an assistant that uses it.
 
 ## Docs
 
@@ -208,12 +212,14 @@ The source code in this repository is licensed under the [Apache License 2.0](LI
 If Flash is useful in your work, please cite it:
 
 ```BibTeX
-@misc{acemusic2026flash,
+@misc{gong2026acemusicv1flash,
 	title={ACE Music v1 Flash: Loop Is All You Need for SOTA Music Generation},
-	author={Junmin Gong, Yulin Song, Wenxiao Zhao, Sen Wang, Shengyuan Xu, Jing Guo, Ruibin Yuan, Junyan Jiang},
-	howpublished={\url{https://github.com/ACE-Music/ACE-Music-V1-Flash}},
+	author={Junmin Gong and Junyan Jiang and Shengyuan Xu and Sen Wang and Yulin Song and Wenxiao Zhao and Jing Guo and Ruibin Yuan},
 	year={2026},
-	note={GitHub repository}
+	eprint={2612.40640},
+	archivePrefix={arXiv},
+	primaryClass={cs.SD},
+	url={https://arxiv.org/abs/2612.40640}
 }
 ```
 

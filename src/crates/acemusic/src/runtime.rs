@@ -2,6 +2,7 @@
 //!
 //! Setup never starts models. Environments are keyed by the bundled source revision:
 //! an upgrade cannot replace packages underneath a running inference process.
+use crate::mirrors;
 use anyhow::{Context, Result, bail};
 use flate2::read::GzDecoder;
 use fs2::FileExt;
@@ -10,7 +11,7 @@ use std::{
     io::{BufRead, BufReader},
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    sync::mpsc,
+    sync::{atomic::AtomicBool, mpsc},
     thread,
     time::Duration,
 };
@@ -93,8 +94,189 @@ fn ready_named(root: &Path, name: &str) -> Option<PathBuf> {
             revision.join("ready"),
         )
     };
-    (python.is_file() && fs::read_to_string(marker).ok().as_deref() == Some(REVISION))
-        .then_some(python)
+    (python.is_file()
+        && fs::read_to_string(&marker).ok().as_deref() == Some(REVISION)
+        && shared_packages(marker.parent()?).is_none_or(|packages| packages.is_dir()))
+    .then_some(python)
+}
+
+/// Names the packages of an earlier version's environment that this one uses.
+const SHARED: &str = "shared-packages";
+
+fn shared_packages(directory: &Path) -> Option<PathBuf> {
+    let stored = fs::read_to_string(directory.join(SHARED)).ok()?;
+    Some(PathBuf::from(stored.trim()))
+}
+
+/// `uv.lock` or `pyproject.toml` without the version of ACE Music itself, which every
+/// release changes while the packages it needs mostly stay the same.
+fn without_own_version(text: &str) -> String {
+    let mut own = false;
+    let mut kept = String::new();
+    for line in text.lines() {
+        if line.starts_with('[') {
+            own = line == "[project]";
+        } else if line.starts_with("name = ") {
+            own |= line == "name = \"acemusic\"";
+        }
+        if !(own && line.starts_with("version = ")) {
+            kept.push_str(line);
+            kept.push('\n');
+        }
+    }
+    kept
+}
+
+/// Installed environments of earlier versions that need exactly the packages `project`
+/// needs, the newest first: each with the folder of its `ready` marker.
+fn earlier_environments(base: &Path, own: &Path, project: &Path) -> Vec<(PathBuf, PathBuf)> {
+    let needs = |project: &Path| -> Option<[String; 2]> {
+        let read = |name| fs::read_to_string(project.join(name)).ok();
+        Some([
+            without_own_version(&read("uv.lock")?),
+            without_own_version(&read("pyproject.toml")?),
+        ])
+    };
+    let Some(wanted) = needs(project) else {
+        return Vec::new();
+    };
+    let mut found = Vec::new();
+    for entry in fs::read_dir(base).into_iter().flatten().flatten() {
+        let revision = entry.path();
+        if revision == own || needs(&revision.join("project")).as_ref() != Some(&wanted) {
+            continue;
+        }
+        let directory = match fs::read_to_string(revision.join("active")) {
+            Ok(id) => match uuid::Uuid::parse_str(&id) {
+                Ok(id) => revision.join(id.to_string()),
+                Err(_) => continue,
+            },
+            Err(_) => revision,
+        };
+        let marker = directory.join("ready");
+        let name = entry.file_name().to_string_lossy().into_owned();
+        // The marker holds the whole revision; the folder's name can be its beginning.
+        if !fs::read_to_string(&marker).is_ok_and(|ready| ready.starts_with(&name)) {
+            continue;
+        }
+        let python = interpreter(&directory.join("venv"));
+        if python.is_file() {
+            let time = marker.metadata().and_then(|meta| meta.modified()).ok();
+            found.push((time, python, directory));
+        }
+    }
+    found.sort_by_key(|one| std::cmp::Reverse(one.0));
+    found
+        .into_iter()
+        .map(|(_, python, directory)| (python, directory))
+        .collect()
+}
+
+/// Where an environment keeps its packages.
+fn packages_of(python: &Path) -> Result<PathBuf> {
+    let mut ask = Command::new(python);
+    isolate(&mut ask);
+    quiet_console(&mut ask);
+    let output = ask
+        .args([
+            "-I",
+            "-c",
+            "import sysconfig; print(sysconfig.get_path('purelib'))",
+        ])
+        .stdin(Stdio::null())
+        .output()?;
+    let folder = PathBuf::from(String::from_utf8_lossy(&output.stdout).trim());
+    if !output.status.success() || !folder.is_dir() {
+        bail!("{} does not name its packages", python.display());
+    }
+    Ok(folder)
+}
+
+fn copy_sources(from: &Path, to: &Path, name: &str, record: &mut String) -> Result<()> {
+    fs::create_dir_all(to)?;
+    for entry in fs::read_dir(from)? {
+        let entry = entry?;
+        let file = entry.file_name();
+        let name = format!("{name}/{}", file.to_string_lossy());
+        if entry.file_type()?.is_dir() {
+            copy_sources(&entry.path(), &to.join(&file), &name, record)?;
+        } else {
+            fs::copy(entry.path(), to.join(&file))?;
+            record.push_str(&format!("{name},,\n"));
+        }
+    }
+    Ok(())
+}
+
+/// After an update that needs the same packages, use those that are installed: a new, small
+/// environment holds only this version's own code and finds everything else in the earlier
+/// one. That one is not changed, so a service still running from it goes on undisturbed.
+fn share_packages(
+    uv: &Path,
+    root: &Path,
+    earlier: &Path,
+    earlier_directory: &Path,
+    project: &Path,
+    directory: &Path,
+    extras: &[&str],
+) -> Result<PathBuf> {
+    // Go to the packages themselves rather than through every version in between.
+    let packages = match shared_packages(earlier_directory) {
+        Some(packages) if packages.is_dir() => packages,
+        Some(_) => bail!("The packages of the earlier version are gone"),
+        None => packages_of(earlier)?,
+    };
+    let venv = directory.join("venv");
+    let mut create = Command::new(uv);
+    isolate(&mut create);
+    managed_python(&mut create);
+    configure_uv_cache(&mut create, root);
+    quiet_console(&mut create);
+    let output = create
+        .args(["venv", "--clear", "--no-project", "--offline", "--python"])
+        .arg(earlier)
+        .arg(&venv)
+        .stdin(Stdio::null())
+        .output()?;
+    if !output.status.success() {
+        bail!("{}", String::from_utf8_lossy(&output.stderr).trim());
+    }
+    let python = interpreter(&venv);
+    let own = packages_of(&python)?;
+    let version = env!("CARGO_PKG_VERSION");
+    let info = format!("acemusic-{version}.dist-info");
+    let mut record = String::new();
+    copy_sources(
+        &project.join("acemusic"),
+        &own.join("acemusic"),
+        "acemusic",
+        &mut record,
+    )?;
+    fs::create_dir_all(own.join(&info))?;
+    fs::write(
+        own.join(&info).join("METADATA"),
+        format!("Metadata-Version: 2.1\nName: acemusic\nVersion: {version}\n"),
+    )?;
+    fs::write(own.join(&info).join("INSTALLER"), "acemusic\n")?;
+    record.push_str(&format!(
+        "{info}/METADATA,,\n{info}/INSTALLER,,\n{info}/RECORD,,\n"
+    ));
+    fs::write(own.join(&info).join("RECORD"), record)?;
+    // addsitedir also reads the .pth files there. Its folder comes after this environment's
+    // own, so this version's code is found first.
+    fs::write(
+        own.join("acemusic-shared.pth"),
+        format!(
+            "import site; site.addsitedir({})\n",
+            serde_json::to_string(packages.to_str().context("Folder name is not Unicode")?)?
+        ),
+    )?;
+    validate_python(&python, directory, extras)?;
+    fs::write(
+        directory.join(SHARED),
+        packages.to_string_lossy().as_bytes(),
+    )?;
+    Ok(python)
 }
 
 pub fn ready_python() -> Option<PathBuf> {
@@ -534,6 +716,47 @@ fn managed_python(command: &mut Command) {
     command.env_remove("UV_PYTHON_PREFERENCE");
 }
 
+/// The folder uv keeps its downloads in when nothing else is said.
+fn usual_uv_cache() -> Option<PathBuf> {
+    let set = |name| env::var_os(name).filter(|value| !value.is_empty());
+    if cfg!(windows) {
+        return Some(PathBuf::from(set("LOCALAPPDATA")?).join("uv").join("cache"));
+    }
+    set("XDG_CACHE_HOME")
+        .map(PathBuf::from)
+        .or_else(|| Some(PathBuf::from(set("HOME")?).join(".cache")))
+        .map(|cache| cache.join("uv"))
+}
+
+/// Whether files can be written in `folder`. On Windows a link whose target is gone can be
+/// neither opened nor created (error 183), and uv stops there.
+fn writable(folder: &Path) -> bool {
+    let probe = folder.join(format!(".acemusic-{}", uuid::Uuid::new_v4()));
+    fs::create_dir_all(folder).is_ok() && fs::write(&probe, "").is_ok() && {
+        let _ = fs::remove_file(&probe);
+        true
+    }
+}
+
+/// The cache uv is told to use, or nothing for its usual one. The usual one stays wherever it
+/// works: what earlier versions downloaded is in it. A runtime folder the user chose, often
+/// on another drive, keeps its downloads too.
+fn uv_cache_dir(root: &Path, chosen: bool, moved: bool, usual: Option<&Path>) -> Option<PathBuf> {
+    (!chosen && (moved || !usual.is_some_and(writable))).then(|| root.join("cache"))
+}
+
+pub(crate) fn configure_uv_cache(command: &mut Command, root: &Path) {
+    let set = |name| env::var_os(name).is_some_and(|value| !value.is_empty());
+    if let Some(cache) = uv_cache_dir(
+        root,
+        set("UV_CACHE_DIR"),
+        set("ACEMUSIC_RUNTIME_DIR"),
+        usual_uv_cache().as_deref(),
+    ) {
+        command.env("UV_CACHE_DIR", cache);
+    }
+}
+
 /// Child console windows are not useful inside a desktop setup screen on Windows.
 /// Children also get the system's environment rather than the AppImage's.
 pub fn quiet_console(command: &mut Command) {
@@ -549,21 +772,21 @@ pub fn quiet_console(command: &mut Command) {
 const APPIMAGE_VARIABLES: [&str; 4] = ["APPDIR", "APPIMAGE", "ARGV0", "OWD"];
 
 /// Start a system program with the system's environment when this program runs from an
-/// AppImage.
+/// AppImage, or was started from one.
 ///
 /// The AppImage's start script points `LD_LIBRARY_PATH`, `PATH`, `XDG_DATA_DIRS`, the GTK,
 /// GIO and GStreamer module paths and similar variables into its mounted folder, so the
 /// bundled libraries are found first. Programs started from here (uv, its installer's curl,
 /// Python, the service and its workers) would load those libraries instead of their own and
 /// fail, for example curl with an older bundled libnghttp2. Every entry inside the mount is
-/// dropped; what the variables held before stays.
+/// dropped; what the variables held before stays. So is every entry inside the mount of
+/// another AppImage: an updated app inherits the folder of the version that restarted it, and
+/// a terminal or launcher that is an AppImage itself passes its own on.
 pub fn host_environment(command: &mut Command) {
     if !cfg!(target_os = "linux") {
         return;
     }
-    let Some(appdir) = env::var("APPDIR").ok().filter(|dir| !dir.is_empty()) else {
-        return;
-    };
+    let appdir = env::var("APPDIR").unwrap_or_default();
     let variables = env::vars_os()
         .filter_map(|(key, value)| Some((key.into_string().ok()?, value.into_string().ok()?)));
     for (key, value) in outside_appimage(&appdir, variables) {
@@ -580,18 +803,20 @@ fn outside_appimage(
     variables: impl IntoIterator<Item = (String, String)>,
 ) -> Vec<(String, Option<String>)> {
     let appdir = appdir.trim_end_matches('/');
-    if appdir.is_empty() {
-        return Vec::new();
-    }
     let inside = |entry: &str| {
-        entry
-            .strip_prefix(appdir)
-            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+        // The AppImage runtime mounts an image at `.mount_` and a few letters of its name.
+        entry.split('/').any(|part| part.starts_with(".mount_"))
+            || !appdir.is_empty()
+                && entry
+                    .strip_prefix(appdir)
+                    .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
     };
     let mut changes = Vec::new();
     for (key, value) in variables {
         if APPIMAGE_VARIABLES.contains(&key.as_str()) {
-            changes.push((key, None));
+            if !appdir.is_empty() {
+                changes.push((key, None));
+            }
             continue;
         }
         if !value.split(':').any(inside) {
@@ -639,6 +864,7 @@ pub fn run(command: &mut Command, progress: &mut impl FnMut(&str)) -> Result<()>
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
+        .with_context(|| command.get_program().to_string_lossy().into_owned())
         .context("Could not start the requested program")?;
     let (sender, receiver) = mpsc::channel();
     let readers: Vec<Box<dyn std::io::Read + Send>> = vec![
@@ -734,44 +960,215 @@ pub(crate) fn find_uv(root: &Path, progress: &mut impl FnMut(&str)) -> Result<Pa
         }
     }
     progress("Installing uv for ACE Music (shell configuration stays unchanged)…");
-    let extension = if cfg!(windows) { "ps1" } else { "sh" };
-    let url = format!("https://astral.sh/uv/{UV_VERSION}/install.{extension}");
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .proxy(crate::fetch::proxy())
-        .build()
-        .into();
-    let script = agent
-        .get(&url)
-        .call()
-        .context("Could not download the official uv installer")?
-        .body_mut()
-        .read_to_string()?;
-    let installer = root.join(format!("install-uv.{extension}"));
-    fs::write(&installer, script)?;
-    let mut command = if cfg!(windows) {
-        let mut command = Command::new("powershell.exe");
-        command.args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-ExecutionPolicy",
-            "Bypass",
-            "-File",
-        ]);
-        command
-    } else {
-        Command::new("sh")
-    };
-    command
-        .arg(&installer)
-        .env("UV_UNMANAGED_INSTALL", root.join("tools"));
-    #[cfg(target_os = "macos")]
-    crate::fetch::mac_proxy::installer(&mut command);
-    run(&mut command, progress)?;
-    fs::remove_file(installer)?;
+    install_uv(root, progress)?;
     if !uv_compatible(&private) {
         bail!("uv installation did not produce a usable executable");
     }
     Ok(private)
+}
+
+/// uv's release for each system: the file, its size and its SHA-256 from the release's
+/// sha256.sum. They change together with UV_VERSION.
+const UV_FILES: [(&str, &str, &str, u64, &str); 5] = [
+    (
+        "macos",
+        "aarch64",
+        "uv-aarch64-apple-darwin.tar.gz",
+        14_648_604,
+        "d905e1a64548255c3ed1235fc933e5f7d0d5b7351d2b458c715d47577fe1412c",
+    ),
+    (
+        "macos",
+        "x86_64",
+        "uv-x86_64-apple-darwin.tar.gz",
+        17_673_278,
+        "ed4e96c5b2c69dc1d3f0866ad5e3b659eeb6bd3e0f2dcf60b7c7d8fa39e77e72",
+    ),
+    (
+        "linux",
+        "x86_64",
+        "uv-x86_64-unknown-linux-gnu.tar.gz",
+        17_324_785,
+        "0bc2e0afabc7791518b20545e54bc5dec8c401b4063ce4b5060133a73210f8ee",
+    ),
+    (
+        "linux",
+        "aarch64",
+        "uv-aarch64-unknown-linux-gnu.tar.gz",
+        16_358_414,
+        "33566e9a9736a658745e843cae59e9d749c46b370ec1a96394a1bbae4cfc64bc",
+    ),
+    (
+        "windows",
+        "x86_64",
+        "uv-x86_64-pc-windows-msvc.zip",
+        15_723_714,
+        "12c4aa5774d2924cbc8b9b7a6b351951f9dfc5d7f11995742ed558434114bd1d",
+    ),
+];
+
+fn uv_file(os: &str, arch: &str) -> Option<(String, u64, &'static str)> {
+    UV_FILES
+        .iter()
+        .find(|(system, machine, ..)| (*system, *machine) == (os, arch))
+        .map(|(_, _, name, size, sha256)| {
+            let url = format!("{UV_RELEASES}/{UV_VERSION}/{name}");
+            (url, *size, *sha256)
+        })
+}
+
+const UV_RELEASES: &str = "https://github.com/astral-sh/uv/releases/download";
+
+/// Put uv into the runtime's own `tools` folder.
+fn install_uv(root: &Path, progress: &mut impl FnMut(&str)) -> Result<()> {
+    let (url, size, sha256) = uv_file(env::consts::OS, env::consts::ARCH).context(
+        "uv has to be installed by hand on this system: https://docs.astral.sh/uv/getting-started/installation/",
+    )?;
+    let tools = root.join("tools");
+    // With ACEMUSIC_PYTHON set, nothing has made the runtime folder yet.
+    fs::create_dir_all(&tools)?;
+    let packed = tools.join(format!(".uv-{}", uuid::Uuid::new_v4().simple()));
+    let mut from = String::new();
+    let result = crate::fetch::fetch_file(
+        &url,
+        "uv",
+        size,
+        Some(sha256),
+        &packed,
+        &AtomicBool::new(false),
+        &mut |state| {
+            if state.mirror != from {
+                from.clone_from(&state.mirror);
+                if !from.is_empty() {
+                    progress(&format!("Downloading uv from {from}…"));
+                }
+            }
+        },
+    )
+    .context("Could not download uv")
+    .and_then(|()| unpack_uv(&packed, &tools));
+    let _ = fs::remove_file(&packed);
+    result
+}
+
+/// Take the one program out of uv's archive, whatever folder it lies in there.
+fn unpack_uv(packed: &Path, tools: &Path) -> Result<()> {
+    let name = if cfg!(windows) { "uv.exe" } else { "uv" };
+    let fresh = tools.join(format!(".{name}.new"));
+    let ours = |path: &Path| path.file_name().is_some_and(|file| file == name);
+    let mut found = false;
+    let mut put = |entry: &mut dyn std::io::Read| -> Result<()> {
+        std::io::copy(entry, &mut fs::File::create(&fresh)?)?;
+        found = true;
+        Ok(())
+    };
+    if cfg!(windows) {
+        let mut archive = zip::ZipArchive::new(fs::File::open(packed)?)?;
+        for index in 0..archive.len() {
+            let mut entry = archive.by_index(index)?;
+            if entry.is_file() && entry.enclosed_name().is_some_and(|path| ours(&path)) {
+                put(&mut entry)?;
+            }
+        }
+    } else {
+        for entry in tar::Archive::new(GzDecoder::new(fs::File::open(packed)?)).entries()? {
+            let mut entry = entry?;
+            if entry.header().entry_type().is_file() && ours(&entry.path()?) {
+                put(&mut entry)?;
+            }
+        }
+    }
+    if !found {
+        bail!("uv's archive holds no {name}");
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&fresh, fs::Permissions::from_mode(0o755))?;
+    }
+    fs::rename(fresh, tools.join(name))?;
+    Ok(())
+}
+
+/// Let uv fetch the Python interpreter where GitHub is reached best. uv checks what it gets
+/// against checksums of its own. A mirror the user has set stays.
+pub(crate) fn python_mirror(command: &mut Command, turn: usize) {
+    const NAME: &str = "UV_PYTHON_INSTALL_MIRROR";
+    if env::var_os(NAME).is_some() {
+        return;
+    }
+    let sample = format!("{UV_RELEASES}/{UV_VERSION}/{}", UV_FILES[0].2);
+    if let Some(github) = mirrors::instead_of(mirrors::GITHUB, &sample, turn) {
+        command.env(
+            NAME,
+            format!("{github}astral-sh/python-build-standalone/releases/download"),
+        );
+    }
+}
+
+/// Let `uv pip install` use the index that answers best, unless the user has set one.
+pub(crate) fn package_mirror(command: &mut Command) {
+    let set = ["UV_DEFAULT_INDEX", "UV_INDEX_URL", "UV_INDEX"]
+        .iter()
+        .any(|name| env::var_os(name).is_some());
+    if !set && let Some(index) = mirrors::index() {
+        command.env("UV_DEFAULT_INDEX", index);
+    }
+}
+
+/// Whether uv stopped because a file did not arrive, so that another source is worth a try.
+fn did_not_arrive(error: &anyhow::Error) -> bool {
+    const SIGNS: [&str; 7] = [
+        "failed to download",
+        "failed to fetch",
+        "error sending request",
+        "timed out",
+        "connection",
+        "dns error",
+        "error decoding response body",
+    ];
+    error.downcast_ref::<CommandFailed>().is_some_and(|failed| {
+        failed.output.iter().any(|line| {
+            let line = line.to_lowercase();
+            SIGNS.iter().any(|sign| line.contains(sign))
+        })
+    })
+}
+
+/// Run uv with the packages of `uv.lock` taken from where they arrive best, and from the next
+/// place when they do not arrive. The lock holds a checksum of every file, so a mirror cannot
+/// change one. Afterwards it is what was published: a later version compares it with its own.
+fn from_best_source(
+    lock: &Path,
+    progress: &mut impl FnMut(&str),
+    mut uv: impl FnMut(usize) -> Command,
+) -> Result<()> {
+    let published = fs::read_to_string(lock)?;
+    let turns = mirrors::turns();
+    let mut turn = 0;
+    let result = loop {
+        let swaps = mirrors::swaps(&published, turn);
+        let mut text = published.clone();
+        for [official, mirror] in &swaps {
+            progress(&format!(
+                "Packages of {} come from {}",
+                mirrors::host(official),
+                mirrors::host(mirror)
+            ));
+            text = text.replace(official, mirror);
+        }
+        fs::write(lock, text)?;
+        let result = run(&mut uv(turn), progress);
+        turn += 1;
+        match result {
+            Err(error) if turn < turns && did_not_arrive(&error) => {
+                progress("The packages did not arrive; trying another source…");
+            }
+            result => break result,
+        }
+    };
+    fs::write(lock, published)?;
+    result
 }
 
 fn extras(os: &str, arch: &str) -> Result<Vec<&'static str>> {
@@ -922,6 +1319,20 @@ pub fn ensure(progress: impl FnMut(&str)) -> Result<PathBuf> {
     ensure_profile(Profile::Flash, progress)
 }
 
+/// Only successful installs are reusable. A failed or interrupted setup is retried.
+fn publish(directory: &Path, revision: &Path) -> Result<()> {
+    fs::write(directory.join("ready"), REVISION)?;
+    if directory != revision {
+        let temporary = revision.join("active.tmp");
+        fs::write(
+            &temporary,
+            directory.file_name().unwrap().to_string_lossy().as_bytes(),
+        )?;
+        fs::rename(temporary, revision.join("active"))?;
+    }
+    Ok(())
+}
+
 fn ensure_profile(profile: Profile, mut progress: impl FnMut(&str)) -> Result<PathBuf> {
     let root = root();
     let base = profile.base(&root);
@@ -1025,6 +1436,36 @@ fn ensure_profile(profile: Profile, mut progress: impl FnMut(&str)) -> Result<Pa
     let project = revision.join("project");
     fs::create_dir_all(&project)?;
     tar::Archive::new(GzDecoder::new(ARCHIVE)).unpack(&project)?;
+    // The ROCm packages are not in uv.lock, so an earlier environment says nothing about them.
+    if !rocm {
+        for (earlier, earlier_directory) in earlier_environments(&base, &revision, &project) {
+            match share_packages(
+                &uv,
+                &root,
+                &earlier,
+                &earlier_directory,
+                &project,
+                &directory,
+                &extras,
+            ) {
+                Ok(python) => {
+                    publish(&directory, &revision)?;
+                    progress(
+                        "The packages of the earlier version are still right; nothing to install.",
+                    );
+                    return Ok(python);
+                }
+                Err(error) => {
+                    // Never leave half of it: the full installation below starts afresh.
+                    let _ = fs::remove_file(directory.join(SHARED));
+                    if venv_path.exists() {
+                        fs::remove_dir_all(&venv_path)?;
+                    }
+                    progress(&format!("Installing the packages again: {error:#}"));
+                }
+            }
+        }
+    }
     let python_version = if rocm { ROCM_PYTHON } else { MANAGED_PYTHON };
     if rocm {
         // The ROCm route of docs/INSTALL.md: an interpreter of the wheel's Python version,
@@ -1036,6 +1477,7 @@ fn ensure_profile(profile: Profile, mut progress: impl FnMut(&str)) -> Result<Pa
         let mut venv = Command::new(&uv);
         isolate(&mut venv);
         managed_python(&mut venv);
+        configure_uv_cache(&mut venv, &root);
         venv.args([
             "venv",
             "--clear",
@@ -1046,9 +1488,11 @@ fn ensure_profile(profile: Profile, mut progress: impl FnMut(&str)) -> Result<Pa
         .arg(&venv_path)
         .env("UV_PYTHON_INSTALL_DIR", root.join("python"))
         .env("UV_PYTHON_DOWNLOADS", "automatic");
+        python_mirror(&mut venv, 0);
         run(&mut venv, &mut progress)?;
         let mut vllm = Command::new(&uv);
         isolate(&mut vllm);
+        configure_uv_cache(&mut vllm, &root);
         vllm.args(["pip", "install", "--python"])
             .arg(interpreter(&venv_path))
             .args([ROCM_VLLM, "--extra-index-url", ROCM_VLLM_INDEX]);
@@ -1057,47 +1501,51 @@ fn ensure_profile(profile: Profile, mut progress: impl FnMut(&str)) -> Result<Pa
     progress(&format!(
         "Preparing Python {python_version} and the inference dependencies…"
     ));
-    let mut sync = Command::new(uv);
-    isolate(&mut sync);
-    managed_python(&mut sync);
-    #[cfg(target_os = "macos")]
-    crate::fetch::mac_proxy::installer(&mut sync);
-    sync.current_dir(&project)
-        .args([
-            "sync",
-            "--python",
-            python_version,
-            "--managed-python",
-            "--no-dev",
-            "--no-editable",
-        ])
-        .env("UV_PROJECT_ENVIRONMENT", &venv_path)
-        .env("UV_PYTHON_INSTALL_DIR", root.join("python"))
-        .env("UV_PYTHON_DOWNLOADS", "automatic");
-    if rocm {
-        // Keep the ROCm vLLM and PyTorch installed above.
-        sync.arg("--inexact");
-    }
-    // Published clients install exactly the dependency set tested with their sources: the
-    // packages and the URLs uv.lock names. --frozen takes them as they are. --locked would
-    // first resolve again with the user's own uv configuration, and a PyPI mirror set as
-    // the default index there (common in China) makes that resolution slow and then fails
-    // it, because the lock names pypi.org. CI checks that uv.lock matches pyproject.toml.
-    sync.arg("--frozen");
-    for extra in &extras {
-        // ROCm provides its own vLLM and Torch wheels. Never resolve the CUDA
-        // Torch dependency from a standard extra over an AMD installation.
-        let name = match (rocm, *extra) {
-            (true, "yue2") => "yue2-rocm",
-            (true, "step10") => "step10",
-            (true, "step15") => "step15-rocm",
-            (true, SINGING) => SINGING,
-            (true, _) => continue,
-            (false, name) => name,
-        };
-        sync.args(["--extra", name]);
-    }
-    let synced = run(&mut sync, &mut progress);
+    let synced = from_best_source(&project.join("uv.lock"), &mut progress, |turn| {
+        let mut sync = Command::new(&uv);
+        isolate(&mut sync);
+        managed_python(&mut sync);
+        configure_uv_cache(&mut sync, &root);
+        #[cfg(target_os = "macos")]
+        crate::fetch::mac_proxy::installer(&mut sync);
+        sync.current_dir(&project)
+            .args([
+                "sync",
+                "--python",
+                python_version,
+                "--managed-python",
+                "--no-dev",
+                "--no-editable",
+            ])
+            .env("UV_PROJECT_ENVIRONMENT", &venv_path)
+            .env("UV_PYTHON_INSTALL_DIR", root.join("python"))
+            .env("UV_PYTHON_DOWNLOADS", "automatic");
+        if rocm {
+            // Keep the ROCm vLLM and PyTorch installed above.
+            sync.arg("--inexact");
+        }
+        // Published clients install exactly the dependency set tested with their sources: the
+        // packages and the URLs uv.lock names. --frozen takes them as they are. --locked would
+        // first resolve again with the user's own uv configuration, and a PyPI mirror set as
+        // the default index there (common in China) makes that resolution slow and then fails
+        // it, because the lock names pypi.org. CI checks that uv.lock matches pyproject.toml.
+        sync.arg("--frozen");
+        for extra in &extras {
+            // ROCm provides its own vLLM and Torch wheels. Never resolve the CUDA
+            // Torch dependency from a standard extra over an AMD installation.
+            let name = match (rocm, *extra) {
+                (true, "yue2") => "yue2-rocm",
+                (true, "step10") => "step10",
+                (true, "step15") => "step15-rocm",
+                (true, SINGING) => SINGING,
+                (true, _) => continue,
+                (false, name) => name,
+            };
+            sync.args(["--extra", name]);
+        }
+        python_mirror(&mut sync, turn);
+        sync
+    });
     if rocm {
         synced.context(MANUAL_ROCM)?;
     } else {
@@ -1106,16 +1554,7 @@ fn ensure_profile(profile: Profile, mut progress: impl FnMut(&str)) -> Result<Pa
     let python = interpreter(&venv_path);
     validate_python(&python, &directory, &extras)?;
     progress("Python environment verified.");
-    // Only successful installs are reusable. A failed/interrupted setup is retried.
-    fs::write(directory.join("ready"), REVISION)?;
-    if directory != revision {
-        let temporary = revision.join("active.tmp");
-        fs::write(
-            &temporary,
-            directory.file_name().unwrap().to_string_lossy().as_bytes(),
-        )?;
-        fs::rename(temporary, revision.join("active"))?;
-    }
+    publish(&directory, &revision)?;
     progress("Environment ready. Models will load when the service starts.");
     Ok(python)
 }
@@ -1164,12 +1603,14 @@ pub fn add_singing(mut progress: impl FnMut(&str)) -> Result<()> {
         let uv = find_uv(&root, &mut progress)?;
         let mut install = Command::new(uv);
         isolate(&mut install);
+        configure_uv_cache(&mut install, &root);
         #[cfg(target_os = "macos")]
         crate::fetch::mac_proxy::installer(&mut install);
         install
             .args(["pip", "install", "--python"])
             .arg(&python)
             .arg(SINGING_PACKAGE);
+        package_mirror(&mut install);
         run(&mut install, &mut progress)?;
         done.push(python);
     }
@@ -1261,6 +1702,34 @@ fn validate_python(python: &Path, directory: &Path, extras: &[&str]) -> Result<(
 mod tests {
     use super::*;
 
+    #[test]
+    fn only_the_version_of_ace_music_may_differ() {
+        let lock = |own: &str, other: &str| {
+            format!(
+                "version = 1\n[[package]]\nname = \"acemusic\"\nversion = \"{own}\"\n\
+                 [[package]]\nname = \"numpy\"\nversion = \"{other}\"\n"
+            )
+        };
+        assert_eq!(
+            without_own_version(&lock("0.4.1", "2")),
+            without_own_version(&lock("0.4.2", "2"))
+        );
+        assert_ne!(
+            without_own_version(&lock("0.4.1", "2")),
+            without_own_version(&lock("0.4.1", "3"))
+        );
+        let project = |version: &str| {
+            format!(
+                "[project]\nname = \"acemusic\"\nversion = \"{version}\"\n[tool.x]\nversion = \"1\"\n"
+            )
+        };
+        assert_eq!(
+            without_own_version(&project("0.4.1")),
+            without_own_version(&project("0.4.2"))
+        );
+        assert!(without_own_version(&project("0.4.1")).contains("version = \"1\""));
+    }
+
     fn changes(appdir: &str, variables: &[(&str, &str)]) -> Vec<(String, Option<String>)> {
         outside_appimage(
             appdir,
@@ -1296,7 +1765,7 @@ mod tests {
                 ("OWD", "/home/user"),
                 // Untouched: nothing inside the mount, or only a name that starts alike.
                 ("HOME", "/home/user"),
-                ("OTHER", "/tmp/.mount_ACE_Mu1x2y3-other/lib"),
+                ("OTHER", "/tmp/mount_ACE_Mu1x2y3/lib"),
                 ("GDK_BACKEND", "x11"),
             ],
         );
@@ -1327,6 +1796,33 @@ mod tests {
                 "LD_LIBRARY_PATH".to_string(),
                 Some("/opt/cuda/lib64".to_string())
             )]
+        );
+    }
+
+    #[test]
+    fn the_folders_of_another_appimage_are_dropped_too() {
+        // The version before an update restarted this one: its libraries come second.
+        let updated = (
+            "LD_LIBRARY_PATH",
+            "/tmp/.mount_ACE_MuNew/usr/lib:/tmp/.mount_ACE_MuOld/usr/lib:/opt/cuda/lib64",
+        );
+        let kept = [(
+            "LD_LIBRARY_PATH".to_string(),
+            Some("/opt/cuda/lib64".to_string()),
+        )];
+        assert_eq!(changes("/tmp/.mount_ACE_MuNew", &[updated]), kept);
+        // The command line, in a terminal that is an AppImage; its own name is not ours to hide.
+        assert_eq!(changes("", &[updated, ("OWD", "/home/user")]), kept);
+        // An unpacked AppImage has an ordinary folder.
+        assert_eq!(
+            changes(
+                "/opt/ace-music",
+                &[(
+                    "LD_LIBRARY_PATH",
+                    "/opt/ace-music/usr/lib:/tmp/.mount_a/usr/lib"
+                )]
+            ),
+            [("LD_LIBRARY_PATH".to_string(), None)]
         );
     }
 
@@ -1648,5 +2144,24 @@ mod tests {
         // It never brings the accelerator packages of another model with it.
         let executor = Launch::resolve(&api, &json!({})).executor;
         assert!(matches!(executor, Profile::Flash | Profile::AudioCpp));
+    }
+
+    #[test]
+    fn uv_keeps_its_usual_cache_unless_it_cannot_be_used() {
+        let folder = env::temp_dir().join(format!("acemusic-cache-{}", uuid::Uuid::new_v4()));
+        let root = folder.join("runtime");
+        let own = Some(root.join("cache"));
+        let usual = folder.join("uv/cache");
+        assert_eq!(uv_cache_dir(&root, false, false, Some(&usual)), None);
+        assert_eq!(fs::read_dir(&usual).unwrap().count(), 0);
+        // A runtime folder on another drive takes the downloads along.
+        assert_eq!(uv_cache_dir(&root, false, true, Some(&usual)), own);
+        assert_eq!(uv_cache_dir(&root, true, true, Some(&usual)), None);
+        // Something else has the name of the folder.
+        let blocked = folder.join("blocked");
+        fs::write(&blocked, "").unwrap();
+        assert_eq!(uv_cache_dir(&root, false, false, Some(&blocked)), own);
+        assert_eq!(uv_cache_dir(&root, false, false, None), own);
+        fs::remove_dir_all(folder).unwrap();
     }
 }

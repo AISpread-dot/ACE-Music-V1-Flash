@@ -3,6 +3,7 @@
 <h3 align="center">Loop Is All You Need for SOTA Music Generation</h3>
 <p align="center">
     <a href="https://acemusic.ai"><img src="https://img.shields.io/badge/ACE%20Music-acemusic.ai-111111" alt="ACE Music"></a>
+    <a href="https://arxiv.org/abs/2612.40640"><img src="https://img.shields.io/badge/arXiv-2612.40640-B31B1B?logo=arxiv&logoColor=white" alt="논문"></a>
     <a href="https://huggingface.co/ACE-Music/ACE-Music-V1-Flash"><img src="https://img.shields.io/badge/Hugging%20Face-model-FFD21E?logo=huggingface&logoColor=black" alt="Hugging Face"></a>
     <a href="https://huggingface.co/spaces/ACE-Music/ACE-Music-V1-Flash"><img src="https://img.shields.io/badge/Hugging%20Face-Space-FFD21E?logo=huggingface&logoColor=black" alt="Hugging Face Space"></a>
     <a href="https://modelscope.cn/models/acemusic/ACE-Music-V1-Flash"><img src="https://img.shields.io/badge/ModelScope-model-624AFF?logo=modelscope&logoColor=white" alt="ModelScope"></a>
@@ -33,7 +34,7 @@
 </p>
 
 <p align="center">
-  <a href="docs/APP.md#the-studio"><img src="../../images/studio-page.png" alt="스튜디오: 스템으로 나눈 곡이 하나의 타임라인에 놓이고, 아래 피아노 롤에 베이스 음표가 열려 있음" width="32%"></a>
+  <a href="docs/APP.md#the-studio"><img src="../../images/editor-stems.jpg" alt="편집 화면에서 분리한 곡: 위에는 화면, 스템마다 트랙이 하나씩 있고, 아래에는 보컬의 음표와 가사가 있음" width="32%"></a>
   <a href="docs/APP.md#spin-new-songs-one-after-another"><img src="../../images/spin.webp" alt="Spin: 디스크에서 시작해 City Pop과 색소폰을 추가하면 다음 곡이 이어집니다" width="32%"></a>
   <a href="docs/APP.md#music-videos"><img src="../../images/music-video.webp" alt="곡 자체에서 그려낸 한 편의 뮤직비디오 속 장면들" width="32%"></a>
 </p>
@@ -54,6 +55,7 @@
 - 📻 **Spin.** 새 노래가 끊이지 않고 이어집니다. 들으면서 장르, 악기, 분위기, 보컬, 가사를 바꿀 수 있습니다. [Spin 안내](docs/APP.md#spin-new-songs-one-after-another)를 참고하세요.
 - 🖼️ **아트워크.** 이미지 모델 39종 중 하나로 곡의 커버를 이 컴퓨터에서 그립니다. [아트워크](docs/APP.md#artwork)를 참고하세요.
 - 🎬 **뮤직비디오.** 곡 자체로 그리는 테마 41가지가 있고, 클립은 이 컴퓨터 또는 온라인 서비스의 영상 모델로 만들 수 있습니다. 16:9, 9:16, 1:1 비율의 MP4로 저장합니다. [뮤직비디오](docs/APP.md#music-videos)를 참고하세요.
+- 🎞️ **모든 것을 하나의 편집기에서.** 곡, 스템, 음성, 효과음, 영상, 그림, 텍스트를 원하는 만큼의 트랙에 놓습니다. 모델이 타임라인에서 바로 클립을 만들고, AI 에이전트도 함께 편집할 수 있습니다. [편집](docs/APP.md#the-editor)을 참고하세요.
 - 🎛️ **Plan · JSON** 오디오를 만들기 전에 Flash 플랜을 미리 보고 설명, 언어, 템포, 조성, 박자와 길이를 편집하세요. 생성 설정을 JSON으로 저장하고 다시 불러올 수 있습니다.
 - 🧰 **하나의 프로그램을 다양한 방식으로 사용합니다.** `acemusic`은 데스크톱 앱, 웹 페이지, 명령줄, HTTP API를 제공하는 백그라운드 서비스, 에이전트 스킬로 사용할 수 있습니다.
 
@@ -182,7 +184,7 @@ npx skills add ACE-Music/ACE-Music-V1-Flash
 
 Claude Code에서는 `/plugin marketplace add ACE-Music/ACE-Music-V1-Flash`를 실행한 다음 `/plugin install acemusic@acemusic`을 실행합니다. Gemini에서는 `gemini skills install https://github.com/ACE-Music/ACE-Music-V1-Flash.git --path skills/acemusic`을 사용합니다.
 
-앱에서는 **설정** › **AI 어시스턴트**에서 ChatGPT, Claude, Cursor, Gemini CLI에 대해 한 번의 클릭으로 이 작업을 합니다.
+앱에서는 **설정** › **AI 어시스턴트**에서 ChatGPT, Claude, Cursor, Gemini CLI에 대해 한 번의 클릭으로 이 작업을 합니다. 페이지에서는 내 컴퓨터의 언어 모델로 [가사와 설명을 쓸](docs/APP.md#write-lyrics-and-descriptions) 수 있고, 편집기의 어시스턴트도 같은 모델을 사용합니다.
 
 <a id="docs"></a>
 
@@ -221,12 +223,14 @@ Claude Code에서는 `/plugin marketplace add ACE-Music/ACE-Music-V1-Flash`를 �
 연구나 작업에 Flash가 도움이 되었다면 아래와 같이 인용해 주십시오.
 
 ```BibTeX
-@misc{acemusic2026flash,
+@misc{gong2026acemusicv1flash,
 	title={ACE Music v1 Flash: Loop Is All You Need for SOTA Music Generation},
-	author={Junmin Gong, Yulin Song, Wenxiao Zhao, Sen Wang, Shengyuan Xu, Jing Guo, Ruibin Yuan, Junyan Jiang},
-	howpublished={\url{https://github.com/ACE-Music/ACE-Music-V1-Flash}},
+	author={Junmin Gong and Junyan Jiang and Shengyuan Xu and Sen Wang and Yulin Song and Wenxiao Zhao and Jing Guo and Ruibin Yuan},
 	year={2026},
-	note={GitHub repository}
+	eprint={2612.40640},
+	archivePrefix={arXiv},
+	primaryClass={cs.SD},
+	url={https://arxiv.org/abs/2612.40640}
 }
 ```
 

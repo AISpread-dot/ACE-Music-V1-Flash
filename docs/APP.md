@@ -10,6 +10,7 @@ The silent demos use sample data in the English interface and shorten the wait f
 - [The first start of the desktop app](#the-first-start-of-the-desktop-app)
 - [The screen](#the-screen)
 - [Make a song](#make-a-song)
+- [Write lyrics and descriptions](#write-lyrics-and-descriptions)
 - [Spin: new songs one after another](#spin-new-songs-one-after-another)
 - [Start from an example](#start-from-an-example)
 - [Listen and download](#listen-and-download)
@@ -19,10 +20,12 @@ The silent demos use sample data in the English interface and shorten the wait f
 - [The Studio](#the-studio)
 - [Change or clone a voice](#change-or-clone-a-voice)
 - [Artwork](#artwork)
+- [The editor](#the-editor)
 - [Music videos](#music-videos)
 - [The library](#the-library)
 - [Settings](#settings)
 - [AI assistants](#ai-assistants)
+- [The desktop pet](#the-desktop-pet)
 - [Stop ACE Music](#stop-ace-music)
 - [The desktop window and the tray](#the-desktop-window-and-the-tray)
 - [When something is wrong](#when-something-is-wrong)
@@ -36,7 +39,7 @@ Use the desktop app, or open the same page in a browser on this computer.
 | The desktop app | Open **ACE Music**. It starts the service and shows the page when the models are ready. |
 | The command only | Run `acemusic service start`, then open `http://127.0.0.1:23765` in a browser. `acemusic ps` prints the address if it is another one. |
 
-The page is available in English, Chinese, Japanese, Korean, Spanish, French, Brazilian Portuguese, Russian, Arabic (laid out from right to left) and Hindi. It follows your preferred browser language. Switch languages under **Settings** › **General**. Your browser remembers the choice. A link can also set it: `?lang=ja` opens the page in Japanese and saves that choice.
+The page is available in English, German, Chinese, Japanese, Korean, Spanish, French, Brazilian Portuguese, Russian, Arabic (laid out from right to left) and Hindi. It follows your preferred browser language. Switch languages under **Settings** › **General**. Your browser remembers the choice. A link can also set it: `?lang=ja` opens the page in Japanese and saves that choice.
 
 ## The first start of the desktop app
 
@@ -46,7 +49,7 @@ The first time, the app goes through four steps:
 
 1. **This computer.** The graphics card, its memory and the system memory.
 2. **How the models will run.** The configuration chosen for that card. **Choose my own** opens the choices; **Back to the recommendation** drops yours.
-3. **Model files.** Choose a folder and [select models](MODELS.md). Setup shows the download size when available. You can stop and resume downloads. To make songs without a model, press **Use online** at the top: Setup goes on to the start, and the page asks for your [ACE Music API key](#songs-made-online).
+3. **Model files.** Choose a folder and [select models](MODELS.md). Setup shows the download size when available. You can stop and resume downloads. To make songs without a model, press **Use online** at the top, which is there while the folder has no music model: Setup goes on to the start, and the page asks for your [ACE Music API key](#songs-made-online).
 4. **Start.** The app prepares its Python environment and starts the service, showing the time taken and the log. If a step fails, the message says why and **Retry** runs it again.
 
 On the page, choose **Songs**, **Speech** or **Sounds** above the editor. Each task keeps its draft. Open the model menu for license links. In **Settings**, turn on **Reduce motion and disable smooth scrolling** to scroll immediately and stop the player glow.
@@ -93,26 +96,73 @@ Describe a song, add lyrics if you have them, and Flash writes and sings it.
 2. In **Lyrics**, write the words. Put section tags such as `[Verse]` and `[Chorus]` on their own lines. Leave it empty for an instrumental.
 3. Press **Generate**.
 
-To set the tempo before generating, choose **Score + audio** in Flash. Open **Edit plan** and click **Preview plan**. Review the key and length, change **BPM** and click **Generate**.
+To look at the plan first, open **Generation settings** in Flash and choose **Score + audio** under **Output**. Under **Plan**, click **Preview plan**. The plan appears below the lyrics: check the key and length, change **BPM** and click **Generate**.
 
-The song appears in the library and becomes the current song. The model first writes a plan (tempo, key, metre, length, language), shown at the top of **Current song**, and then the music. With **Streaming** on, the player can start as soon as the first audio is ready, while the rest is still being written.
+The song appears in the library and becomes the current song. The model first writes a plan (tempo, key, metre, length, language), shown at the top of **Current song**, and then the music. With **Play while generating** on, the player can start as soon as the first audio is ready, while the rest is still being written.
 
 | Under the lyrics | Meaning |
 | --- | --- |
-| **Audio** / **Score + audio** / **Score** | What to make. **Score + audio** writes a musical score first and then music that follows it; **Score** writes only the score. |
-| **Streaming** | On: hear the song while it is made. Off: the audio is rendered once at the end. |
+| **Generation settings** | Everything else the model can be told. The line names what you have changed. |
 | **−** 1 **+** | How many songs to make from this description, each with another seed |
 
-**Advanced settings** holds the rest. Empty fields are decided by the model.
+**Generation settings** opens a window with what the loaded model offers, so it is shorter for some models. Empty fields are decided by the model, and **Reset to defaults** undoes your changes.
 
-| Advanced setting | Meaning |
+<p align="center"><img src="images/app-options.jpg" width="760" alt="The generation settings, with what to generate, the target length and playing while generating"></p>
+
+| Group | Setting | Meaning |
+| --- | --- | --- |
+| **Output** | **Audio** / **Score + audio** / **Score** | **Score + audio** writes a musical score first and then music that follows it; **Score** writes only the score. YuE2 chooses here whether its score has chords. |
+| | **Target length (s)** | Seconds, up to 600 |
+| | **Play while generating** | On: hear the song while it is made. Off: the audio is rendered once at the end. |
+| **Plan** | **Preview plan** | Writes the plan alone. Edit it below the lyrics, then generate. |
+| | **BPM**, **Key**, **Time signature**, **Language** | Fix the tempo, the key (`A minor`), the metre (`4/4`) or the language (`en`) |
+| | **Thinking** | ACE-Step 1.5 only. Off: the language model writes only the plan. |
+| **Sound** | **DiT solver**, **DiT steps**, **DiT guidance**, **Recompute tail** | How the audio model renders. The defaults are the tested ones. |
+| **Advanced** | **Seed (-1 for random)** | −1 draws a random one. The same seed with the same settings gives the same song. |
+| | **Concurrency (songs at once)** | How many songs may be generated at once, 1 to 4 |
+| | **Maximum length (s)** | The song is ended there at the latest |
+| | **Musical score refresh** | How often the score is drawn again while it is written |
+| | **Language-model sampling** | Temperature, top-k, top-p and repetition penalty for the plan, the score and the music |
+
+Models for speech and sound effects have their voice, tone and speed in the form, and the rest in the same window.
+
+## Write lyrics and descriptions
+
+A language model on your computer turns one sentence into a whole song, expands a description, and writes or changes lyrics, without the internet.
+
+<p align="center"><img src="images/app-write.jpg" width="900" alt="The song form in Simple, with one sentence, and in Advanced, with tags under the description and suggestions under the lyrics"></p>
+
+The switch above the song form decides how much you write yourself:
+
+| Switch | What you fill in |
 | --- | --- |
-| **Seed (-1 for random)** | −1 draws a random one. The same seed with the same settings gives the same song. |
-| **Concurrency (songs at once)** | How many songs may be generated at once, 1 to 4 |
-| **Target length (s)**, **Maximum length (s)** | Seconds, up to 600 |
-| **BPM**, **Key**, **Time signature** | Fix the tempo, the key (`A minor`) or the metre (`4/4`) |
-| **DiT solver**, **DiT steps**, **DiT guidance**, **Recompute tail** | How the audio model renders. The defaults are the tested ones. |
-| **Language-model sampling** | Temperature, top-k, top-p and repetition penalty for the plan, the score and the music. **Reset to defaults** restores the tested values. |
+| **Simple** | One sentence in **Song description**, such as *a folk song for my grandmother, male voice*. **Generate** writes the description and the lyrics, then makes the song. **Instrumental** makes music without words and needs no language model. |
+| **Advanced** | Every field, as in [Make a song](#make-a-song). The page starts here, and also shows what **Simple** has written. |
+
+In **Advanced**, a language model helps with each field:
+
+- **Expand** writes the description out in full. The tags under it go with what is already there: click one to add it, or the arrows for others.
+- **Write lyrics** asks what the song is about; left empty, it goes by the description. Once there are lyrics it is **Change lyrics**: say what should change, or click a suggestion such as **Shorter chorus**.
+- **Undo** brings back what was there before.
+
+### The model that writes
+
+Click **Choose a model** and then **Download and set up models**: the desktop app opens Setup at **Lyric writing**. In a browser, download a model in **Settings** › **AI assistants**.
+
+| Model | Download | For |
+| --- | --- | --- |
+| Qwen3.5 4B | 2.7 GB | Computers with little memory |
+| Qwen3.5 9B | 5.7 GB | Recommended |
+| Qwen3.8 27B | 16.6 GB | More detailed lyrics, for computers with more memory |
+| Qwen4 35B-A3B | 35.2 GB | The best lyrics in our trials, for computers with a lot of memory |
+
+ACE Music runs them with [llama.cpp](https://github.com/ggml-org/llama.cpp), which it downloads with the first one. The model is loaded when there is something to write and leaves the memory before a song is made. On a computer without a llama.cpp build, `ACEMUSIC_LLAMA_SERVER` names a `llama-server` of your own.
+
+You can also write with a model you already have:
+
+- **ACE-Step 1.5** writes the words of its songs itself while it is the chosen song model. It cannot change lyrics that are there.
+- Models of [Ollama](https://ollama.com) and [LM Studio](https://lmstudio.ai) are listed while those programs run. Models of Ollama that run in its cloud are not.
+- llama.cpp, vLLM and other programs with the OpenAI protocol are entered in **Settings** › **AI assistants** › **Another address**. If that address is another computer, what you write goes there.
 
 ## Spin: new songs one after another
 
@@ -156,7 +206,9 @@ The **ACE Music API** makes songs with **ACE Music V1** and **V1.1 Preview** on 
 
 1. Get a key on the [ACE Music developer page](https://acemusic.ai/developer/keys/).
 2. Open the model menu beside **ACE Music** and choose **V1** or **V1.1 Preview**. The first time, the page asks for the key. It is kept on this computer only and can be changed in **Settings** › **Providers**.
-3. Confirm the restart. Then write a description and lyrics and press **Generate**, as for any song. With **Streaming** on, it plays while it is being made.
+3. Confirm the restart. Then write a description and lyrics and press **Generate**, as for any song. With **Play while generating** on, it plays while it is being made.
+
+Models on this computer never need a key. To go back to one, choose it in the same menu. Without a key, the page also offers **Use a model on this computer**.
 
 | | V1 | V1.1 Preview |
 | --- | --- | --- |
@@ -255,7 +307,7 @@ Beside **Generate**, the pause button pauses the song being made and turns into 
 - To change words, edit that line in **Lyrics for the new version** and start the part where the line starts.
 - **Exact times and options** has the times in seconds, the length of a rewritten part and **New seed**. **The song goes on with** is the line sung right after the part: the model then reads what follows, so the new part ends where the next words begin. It's set when you change words inside a verse; otherwise choose the line yourself. This matters most on uploaded songs.
 - A part can't be rewritten from the first instant of a song, because the model needs music to go on from.
-- An uploaded song needs a description and the audio encoder. It's analyzed before its first edit.
+- An uploaded song needs a description and the audio encoder, which the page offers to download with the first edit. The song is analyzed before that edit.
 
 Two buttons under **Edit this song** compare them once the new song is current:
 
@@ -265,6 +317,25 @@ Two buttons under **Edit this song** compare them once the new song is current:
 | **Loop the cut** | Repeats the seconds around the cut point |
 
 The [CLI guide](CLI.md) lists the limits.
+
+## Remix a song
+
+**Remix**, under **More** in **Current song**, makes a song again in another style. The song goes into **Reference song** with its score, and its words fill the lyrics if that field is empty. Write the new style in the description and press **Generate**.
+
+- **Speed** plays the song from 50% to 150% of its own tempo. Beside the slider are the tempo read from the score and the new one.
+- **Keep** is the melody and chords, or the melody only, which leaves the chords to the model.
+- **Follow my description word for word** is on for a remix. Without it, the model writes its own version of the description, which can drift to another style.
+
+The [CLI guide](CLI.md#remixes) has more on what to expect.
+
+## Voice and style from other songs
+
+**Singer** and **Style** in Create take the voice and the style of a new song from other songs. Click one to choose a library song or an audio file, or drop it there; the menu on the song's card changes what it is used for. **Same singer** and **Same style**, under **More** in **Current song**, fill them with the current song.
+
+- **Singer** needs lyrics for the new song. The first time a song is chosen, its vocal is separated and its words are read, which takes a minute or more without a GPU build of audio.cpp. If no recognizer is installed, the page asks for the words of the clip. It's off while a reference song is set, because a voice can't follow a given score.
+- **Style** has two switches, **In the reference slot** and **As an earlier chat turn**. Use either or both.
+
+Both need Flash and the audio encoder. The [CLI guide](CLI.md#voice-and-style-references) has more on what to expect.
 
 ## The score
 
@@ -315,46 +386,32 @@ A song that was generated with a score is covered directly. Any other song has t
 
 ## The Studio
 
-The Studio splits a song into stems (vocals, drums, bass and others), lets you listen to them, transcribe them to MIDI, sing the vocal in another voice or with new words, and save the result as a new song. It works for every song in the library, generated or uploaded, once it has finished.
+The Studio is the part of [the editor](#the-editor) that works on the stems of a song (vocals, drums, bass and others): listen to them, transcribe them to MIDI, sing the vocal in another voice or with new words, and save the result as a new song. It works for every song in the library, generated or uploaded, once it has finished.
 
-<p align="center"><img src="images/studio-page.png" width="900" alt="The Studio: the song and its drums and bass stems on one timeline, with the bass track's notes open in the piano roll below"></p>
+<p align="center"><img src="images/editor-stems.jpg" width="900" alt="The editor with a song taken apart: its picture above, the stems on tracks of their own, and the notes and words of the vocal below"></p>
 
 1. Install a separation model: in the desktop app's Setup, choose **Stems** in the **Model library** (**To MIDI**, **Voice change**, **Singing synthesis** and **Speech to text** list the other Studio models); from a checkout, see [Stem separation](AUDIOCPP.md#stem-separation) and [Studio tools](AUDIOCPP.md#studio-tools). Each model shows its license, and the license applies to what it makes.
 2. In **Current song**, click **Stems**. Choose a **Separation model** and click **Separate**. HTDemucs is chosen first, then BS-RoFormer. HTDemucs takes about 8 s for a three-minute song on an M5 Max. DeFormer gives 12 stems (guitars, keys, strings, wind and more) but is slow on a Mac: on the same M5 Max it works through about one second of audio every 7.3 s, some 22 minutes for that song, and DeFormer-S about 9 minutes (3.1 s per second). It is meant for a GPU, and the model list marks it slow with its estimate for the song. The stems are kept with the song as Opus, so the next visit opens them at once. While a model works, a bar at the bottom counts the chunks it has finished and, after a few, estimates the time left. The estimate only counts down; a step the model cannot count, or one whose count has stopped moving, shows the time so far instead.
+3. The stems then lie on tracks of their own under the song, which stays there turned off. Your work is kept as a project: **Stems** opens the same one the next time.
 
-<details>
-<summary>GIF · Separate a song with HTDemucs, then solo, mute and compare with the original (25 s)</summary>
-
-<p align="center"><img src="images/studio-separate.gif" alt="Separate a song with HTDemucs, then solo, mute and compare with the original" width="100%"></p>
-
-</details>
-
-Each track has a row on one timeline, with its waveform and the song's sections marked above (sections with the same letter sound alike).
+Select the song or a stem to see on the right what can be done with it.
 
 | Control | What it does |
 | --- | --- |
-| **Original** / **Stems mix** | Plays the song itself, or the stems mixed at their volumes, leaving out muted ones. Switching keeps playing at the same place. |
-| **S** / **M** | Solo and mute |
-| **Audio** / **MIDI** | What the track plays: its recording, or its notes on an instrument that suits it (a voice for vocals, a kit for drums, bass, guitar, piano, keys or a pad). **MIDI** appears once the track has notes, and choosing it switches to **Stems mix**. |
-| Slider | The track's volume |
-| **↓** | Downloads the track in the song's download format (FLAC, MP3, WAV, AAC, Opus or Ogg Vorbis) |
-| **⋯** | The track's menu: **Transcribe to MIDI**, and for the vocal **Transcribe lyrics**, **Replace with synthesized singing** and **Change the voice**; a track made in the Studio can be removed |
-| A track's row | Opens its piano roll under the timeline (see below) |
-| **Export the mix as WAV** | Mixes the tracks you hear, at their volumes, into one file; tracks set to **MIDI** are rendered with their instrument |
-| **Save as a new version** | Mixes what you hear into a new library song. Tracks set to MIDI are rendered with their instrument. The other saves mix the recordings on the service. |
+| **Listen to**: **Original** / **Stems mix** | Plays the song itself, or its stems as you mixed them, from the same place |
+| **S** / **M** and the slider | Solo, mute and volume, beside the name of each track |
+| Mixer button over the timeline | Opens a strip for each sound track, with fader, pan and level, and one for the whole mix |
+| **Edit notes** | Opens the piano roll under the timeline (see below) |
+| **Transcribe lyrics** | Opens the words of the vocal beside its notes |
+| **Change the voice…** / **Replace with synthesized singing…** | See [Change or clone a voice](#change-or-clone-a-voice) |
+| **Download** | Saves the stem in the song's download format (FLAC, MP3, WAV, AAC, Opus or Ogg Vorbis) |
+| **Export** | **WAV** saves the mix as a file, **New song** puts it into your library |
 
-A track with notes shows them in a thin lane under its waveform, never on top of it.
+Stems are cut, moved, faded and changed like any other clip.
 
 ### The piano roll
 
-<details>
-<summary>GIF · Transcribe the bass to MIDI, move a note, add one, save and play it as MIDI (24 s)</summary>
-
-<p align="center"><img src="images/studio-midi.gif" alt="Transcribe the bass to MIDI, move a note, add one, save and play it as MIDI" width="100%"></p>
-
-</details>
-
-Clicking a track opens its notes in a piano roll at the bottom of the Studio; drag its top edge to make it taller. Drums get one row per drum (kick, snare, hi-hat and so on) instead of a keyboard. When a transcription found several instruments, buttons by the title choose which one to edit.
+**Edit notes** opens the notes of a stem in a piano roll under the timeline; drag its top edge to make it taller. Drums get one row per drum (kick, snare, hi-hat and so on) instead of a keyboard. When a transcription found several instruments, buttons by the title choose which one to edit.
 
 | Do this | To |
 | --- | --- |
@@ -370,7 +427,9 @@ Clicking a track opens its notes in a piano roll at the bottom of the Studio; dr
 
 **Save notes** keeps your edits with the track; the transcriber's own notes are kept too, and **Revert** goes back to them. **Transcribe to MIDI** starts again from the recording. **Export MIDI** and **Export ABC** save the notes as they are now.
 
-Click the timeline to move the play position. Space plays and pauses, Esc goes back. **Separate** again with another model to replace the stems; if that fails or you cancel it, the earlier stems stay.
+**Audio** / **MIDI** plays the recording or the notes as they are now, on the instrument chosen beside it. **Put on a track** turns the notes into sound on a track of its own and turns the recording off; when you save changed notes, that track changes too.
+
+**Separate again** with another model replaces the stems; if that fails or you cancel it, the earlier stems stay.
 
 ### Transcribe to MIDI
 
@@ -397,19 +456,14 @@ A vocal track's piano roll has a **Lyrics** panel beside it. Choose a lyrics mod
 
 Give the vocal of any song another voice, or have it sing new words. A short recording is enough to clone a voice: nothing is trained, and it all runs on this computer.
 
-<details>
-<summary>GIF · Transcribe the vocal's lyrics, then give it the voice of another song (31 s)</summary>
+<p align="center"><img src="images/editor-voice.jpg" width="900" alt="Changing the voice of a vocal in the editor: the model, the reference recording and the pitch"></p>
 
-<p align="center"><img src="images/studio-vocals.gif" alt="Transcribe the vocal's lyrics, then give it the voice of another song" width="100%"></p>
-
-</details>
-
-1. In the **Studio**, separate the song, so that its vocal is a track of its own.
-2. In the menu of the vocal track, choose **Change the voice…** or **Replace with synthesized singing…**.
+1. In **Current song**, click **Stems** and separate the song, so that its vocal is a track of its own.
+2. Select the vocal and choose **Change the voice…** or **Replace with synthesized singing…** on the right.
 3. Under **Reference voice**, choose another song you have separated, or **Upload a recording**, and press **Start**.
-4. Compare the new row with the original using solo and mute, then **Save as a new version**.
+4. The new voice gets a track of its own and the earlier one is turned off. Compare them by turning clips on and off (V), then choose **Export** and **New song**.
 
-Both keep the accompaniment. The result is a new row under the original, labelled with where it came from, so you can compare them with solo and mute and then **Save as a new version**.
+Both keep the accompaniment.
 
 - **Change the voice** keeps the melody, the words and the timing and gives the vocal the voice of a reference. SoulX-Singer SVC is the default; Seed-VC is the other choice.
 - **Replace with synthesized singing** sings the lyrics again on the vocal's melody with SoulX-Singer SVS, in the reference's voice. The lyrics start as the song's and can be edited. For now it sings Mandarin and vocables such as oh, yeah or la; other English words are listed so you can change them. It also needs ROSVOT, which reads the notes.
@@ -439,6 +493,100 @@ These are three of the 39 image models on offer. [Image models with sd.cpp](SDCP
 
 Songs come first. While one is being made, pictures wait; a picture that is being drawn when you start a song is drawn again afterwards. The music models stay loaded. With FLUX.2 klein a 1024 × 1024 picture took 5.4 seconds on an NVIDIA H100 with the engine we install and used up to 3.4 GB of its memory; limited to 2.2 GB, it took as long. That engine runs on Windows and Linux PCs with a GPU driver that supports Vulkan, and on Apple silicon with macOS 26 or later. Linux needs glibc 2.38 or later (Ubuntu 24.04, Debian 13) and the packages `libvulkan1` and `libgomp1`, which a desktop usually has. On another computer, build `sd-cli` yourself and set `ACEMUSIC_SD_CLI` to it.
 
+## The editor
+
+**Editor** in **Current song**, or the timeline button at the top of the page, opens a timeline with as many tracks as you need: songs and their stems, speech and sounds, videos, pictures, texts and [themes](#music-videos). It saves by itself.
+
+<p align="center"><img src="images/editor.jpg" width="900" alt="The editor: a title over a theme, with the vocals and the instrumental of the song on tracks of their own"></p>
+
+1. Put things on the timeline. On the left, **Media** takes your own videos, pictures and sounds, **Audio** has your library, **Text** has styles for titles and lyrics, and **Themes** has the pictures drawn from the sound. A click plays a thing in the player. Drag it to its place, or press **+** on it to put it at the playhead.
+2. Arrange them. The first video track is the main track: its clips lie one after another without gaps, and a clip dragged elsewhere makes the others move over. Drag the ends of a clip to trim it. Clips catch on each other, on markers and on the beats; hold ⌘ or Ctrl to switch that off.
+3. Select a clip to change it on the right, under **Video**, **Audio**, **Speed**, **Animation** and **Adjust**. A video keeps its sound; **Extract audio** in its right-click menu makes it a clip of its own.
+4. Select nothing to set the picture's shape (16:9, 9:16, 1:1, 4:5, 3:4, 4:3 or 21:9), its background color, the frames per second and the master volume. Select the name of a track for its volume, pan, tone, compression and reverb.
+5. **Export** writes an MP4 at 720p, 1080p or 4K, a WAV of the sound alone, or puts the sound into your library as a **New song**. With a range selected (I and O), it can write just that part.
+
+| Key | What it does |
+| --- | --- |
+| Space | Play or pause |
+| ⌘B or Ctrl+B | Split at the playhead; with Shift, on all tracks |
+| Q / W | Delete what is left or right of the playhead |
+| Delete | Remove; on the main track the gap closes |
+| A / B | Select / split mode |
+| ← → | One frame; with Shift, a large step |
+| ↑ ↓ | To the cut before or after |
+| J / K / L | Play backward, stop, play forward |
+| ⌘C, ⌘X, ⌘V | Copy, cut, paste; with Shift, ⌘C and ⌘V copy a look |
+| ⌘G | Group; with Shift, ungroup |
+| ⌘⇧S | Extract or restore the audio |
+| V | Turn a clip off or on |
+| M | Marker |
+| I / O | Start and end of a range |
+| P / N / S | Main track magnet / snapping / preview axis |
+| ⌘Z or Ctrl+Z | Undo |
+
+These are the shortcuts of CapCut. The keyboard button at the top shows all of them and switches to the set named after Premiere Pro. Click one of them and press other keys to change it. On Windows and Linux, Ctrl takes the place of ⌘.
+
+### Transitions
+
+1. Put two clips next to each other on the same track, or split one with ⌘B.
+2. Open **Transitions** on the left. Rest the pointer on one to see it, then drag it onto the cut, or press **+** to put it on the cut nearest to the playhead.
+3. A badge on the cut shows it. Drag its sides to change how long it takes, or select it to set the **Duration** on the right, press **Apply to all** or delete it.
+
+There are 19: dissolves and fades, camera moves, slides and wipes, and glitches. How a single clip comes, goes and moves in between is under **Animation**. In a transition, the sound of the two videos fades over as well.
+
+### Cut and arrange
+
+- **Main track magnet** keeps the main track without gaps, and **Linkage** moves texts and sounds along with the clip they lie over. Both are switches at the right of the toolbar.
+- **Reverse**, **Mirror**, **Rotate**, **Crop** and **Freeze** are in the toolbar. A freeze frame takes three seconds.
+- Right-click a clip to **Replace** its file, group it, extract its audio, turn it off without removing it, or copy its look to other clips.
+- **Speed** goes from 0.1 to 100 times, or changes along a **Curve** with six ready ones. A voice keeps its pitch up to four times the speed, unless you turn on **Pitch follows speed**.
+- **Auto beats** in the toolbar marks the beats of a sound or video, and clips catch on them. **M** adds or removes a mark on the selected sound.
+- **New compound clip** (⌥G, or Alt+G) makes one clip of the selected ones, with their pictures and sounds. Double-click it to edit what is inside; the names above the timeline lead back out. Copies of it change together. ⌥⇧G takes it apart.
+- The microphone in the toolbar records your voice at the playhead, after a countdown of three.
+- **Marker** keeps a place on the ruler. Drag it, name it on the right, and clips catch on it.
+- Drag the line on a selected sound to change its volume; a double click adds a point to it.
+- Drag the diamonds of a clip to move its keyframes. Right-click one to choose how the value goes on: smooth, even, slow start, slow end or hold.
+- Texts have size, spacing, line height, bold, italic, underline, outline, plate and shadow.
+
+### Captions
+
+**Auto captions** at the top of **Text** writes down what is said on the timeline, or what is sung in a song, and puts each line at its time. A recognition model runs on this computer for it; nothing is sent anywhere.
+
+1. Open **Text** and press **Start** under **Recognize speech** or **Recognize lyrics**. The first time, get a recognition model there.
+2. The captions lie on a track of their own. Select one to correct its words or change its style; **Apply to all captions** gives the others the same look.
+
+To listen to one clip alone, right-click it and choose **Recognize speech**.
+
+### Tracks, masks and effects
+
+A higher track lies over a lower one: pictures, videos, texts and effects in any order you like, with the sounds below them.
+
+- **Add track** above the names of the tracks adds one for video or pictures, text, effects or sound. A clip dropped between two tracks gets a new one there. Right-click a track or a clip for everything else.
+- Drag a track by its name to move it up or down, or press Alt and ↑ or ↓ on its name.
+- **Effects** on the left has 21, such as blur, glow, old film and glitch. An effect changes everything under it for as long as its clip lasts. **Shake**, **Zoom pulse** and **Flash** move to the beat of the song.
+- Every clip and every effect can have a **Mask**: linear, band, circle, rectangle, heart, star or a shape you draw with the **Pen**, with a soft edge, or inverted. Drag its handles on the picture. With the pen, click to set points and drag to bend the line; a click on the first point closes the shape.
+- On the picture, pull a corner of the selected clip to scale it and the round handle to turn it. The right side also has **Blend mode**, **Flip** and **Crop**.
+- The diamond beside a value adds a keyframe at the playhead. Move the playhead, change the value, and it moves from one to the other. Masks have no keyframes yet.
+
+### Make clips on the timeline
+
+The **AI** tab asks a model for speech, a sound, music, a picture or a video, and puts the result on the timeline. Choose the **Model** at the top: those on this computer, or an online one with your own API key.
+
+- **Add a part** makes several at once. A video can **Go on from the last part**, so that people and places stay alike.
+- You can go on editing while it works. The clip has its place already.
+- **Make again** makes another version. All versions stay under **Takes**.
+
+### Songs, stems and lyrics
+
+- Select a song and choose **Separate** on the right to get every stem on its own track. Notes, new voices and the mixer are described in [The Studio](#the-studio).
+- **Add lyrics** puts the words on the timeline, line by line. They need their times first: select the vocal and choose **Transcribe lyrics**.
+
+### Work with agents
+
+[AI assistants](#ai-assistants) can edit the same project while you have it open. You see who is at work and what each one changed, and you can go on yourself. Changes to different clips are all kept; when two change the same one, the second is told. **Draw with code** adds a picture made by a short program, which an agent can write for you. The commands are in [the agent skill](../skills/acemusic/SKILL.md#edit-a-film-on-many-tracks).
+
+Drawing and exporting happen in the browser, so you need a recent Chrome, Edge or Safari, or the desktop app, and the page has to be opened at `localhost` or over https.
+
 ## Music videos
 
 **Video**, beside **Stems** in **Current song**, turns any finished song in the library into a music video. It works for generated and uploaded songs. There are two ways, and one film can use both:
@@ -448,14 +596,13 @@ Songs come first. While one is being made, pictures wait; a picture that is bein
 
 The **Visuals** tab, beside **Songs**, **Speech** and **Sounds**, starts from there too: choose a song, **Video**, and one of the two.
 
-<p align="center"><img src="images/music-video-page.jpg" width="900" alt="The music video page: a ball lands on a plank for every note of the song, with the filters and themes on the right"></p>
+<p align="center"><img src="images/music-video-page.jpg" width="900" alt="A music video in the editor: the themes on the left, and the colors and filter of the chosen clip on the right"></p>
 
-1. Choose a theme. There are 41, from a Christmas tree and a night train to a synthesizer and the look of the Flash launch film. Choose several and the picture changes with the sections of the song, in the order you picked them; **Random mix** picks five. A click on a chosen theme removes it.
-2. Set the shape (16:9, 9:16 or 1:1), the colors and the opening title. An empty title shows none.
-3. Press play to watch it with the song, or click the waveform to jump. The lines on the waveform mark the sections.
-4. **Filter** redraws any theme as ASCII characters, one-bit pixels or an old picture tube.
-5. Beside the quality, choose the whole song or its best 15, 30 or 60 seconds. The clip starts on a beat of the section that stands out most.
-6. **Export MP4** saves the film at 720p, 1080p or 4K with 30 frames per second, or at 1080p with 60. The file is made faster than it plays: on an M5 Max, a song of 2 minutes 35 seconds took 19 seconds at 1080p in the desktop app. FFmpeg is not needed. The last exported film stays with the song, and **Download video** saves it again.
+1. **Video** opens the song in [the editor](#the-editor), with themes that suit it already laid out on its sections and beats. Cuts you made in an earlier version are carried over.
+2. To choose more yourself, begin in **Visuals** › **Video** › **Drawn from the sound**: pick the themes in the order you want them, or **Random mix** for five, the shape, and the whole song or its best 15, 30 or 60 seconds. There are 41 themes, from a Christmas tree and a night train to a synthesizer and the look of the Flash launch film.
+3. Press play to watch it with the song. To show another theme, remove a clip and put one from **Themes** in its place.
+4. Select a clip to change its **Colors**, or to redraw it with a **Filter** as ASCII characters, one-bit pixels or an old picture tube.
+5. **Export** saves the film. FFmpeg is not needed.
 
 The themes under **The song's pictures** are made of the pictures drawn for the song, or of its cover when there are none:
 
@@ -465,7 +612,7 @@ The themes under **The song's pictures** are made of the pictures drawn for the 
 | **Gallery** | All the pictures on the wall of a dark hall, mirrored in a wet floor |
 | **City of light** | The picture as thousands of blocks that rise with the bands of the sound |
 
-**Draw a set with AI** draws six pictures in the film's shape that follow the lyrics from beginning to end, with the image model of [Artwork](#artwork).
+To have more than a cover, draw some with [Artwork](#artwork) in the shape of the film, or with **Make** › **Picture** in the editor.
 
 The themes under **Real data** show nothing but the numbers of the song:
 
@@ -478,28 +625,31 @@ The themes under **Real data** show nothing but the numbers of the song:
 | **Phase space** | The waveform plotted against itself about two and four milliseconds later |
 | **Terminal** | The request, the score, the tokens, the latent and the spectrum of the moment |
 
-In these and in **Flash writing a song**, the notes, tokens and latent are what the model wrote. The score is matched to the recording first, because a model may sing it up to a few seconds earlier or later than written. For uploads and songs of other models, and where the recording does not follow the score, they are worked out from the sound. The line at the foot of the picture gives the number of tokens, the seed and the time the song took to make; it can be switched off.
-
-The browser encodes the file, so exporting needs a recent Chrome, Edge or Safari, or the desktop app, and the page has to be opened at `localhost` or over https. On a slow graphics card the preview draws fewer pixels to stay smooth; the exported file keeps its full quality.
+In these and in **Flash writing a song**, the notes, tokens and latent are what the model wrote. The score is matched to the recording first, because a model may sing it up to a few seconds earlier or later than written. For uploads and songs of other models, and where the recording does not follow the score, they are worked out from the sound.
 
 ### Video clips made by a model
 
-In **Visuals** › **Video** › **Made by a model**, or with **Make with a video model…** on the music video page:
+In **Visuals** › **Video** › **Made by a model**, for a whole song at once. In [the editor](#the-editor), **Make** › **Video** makes one clip where you want it.
 
 1. Choose a **Video model**. The list has the [online models](#video-models-of-an-online-service), which need your own API key, and the models that run on this computer, with a button to download the ones that are not here yet. In the desktop app, Setup can download one beforehand: choose the use **Video generation**.
 2. Describe what to see and what moves. Your words are sent to the model as they are. Left empty, each clip shows another scene that suits the song.
 3. Open the **Style guide** for ideas: 48 example pictures of styles, atmosphere, camera and motion. Choosing one writes its sentence into the description, where you can change it; choosing it again takes it out. With sentences from the guide alone, the scenes still come from the song.
 4. To set a picture in motion, choose it as the **Start frame**. Take one drawn with [Artwork](#artwork) or a file of your own. An online model can also end a clip with an **End frame**.
 5. Under **More options** choose the number of clips and the shape, and for an online model the length of a clip.
-6. **Make a music video** lays the clips out on the sections and beats of the song and opens the timeline, where you can [cut them by hand](#cut-it-by-hand) or put themes between them.
+6. **Make a music video** lays the clips out on the sections and beats of the song and opens [the editor](#the-editor), where you can cut them or put themes between them.
 
 | Model | Download | A clip | Measured on an H100 | License |
 | --- | --- | --- | --- | --- |
 | **FastWan 2.2 5B** (recommended) | 10.5 GB | 5 s, 832 × 480 | 29 s, 5.3 GB | Apache-2.0 |
 | **FastWan 2.2 5B 720p** | the same files | 5 s, 1280 × 704 | 93 s, 7.4 GB | Apache-2.0 |
 | **LTX-2.3 distilled** | 25.6 GB | 5 s, 1280 × 704 | 98 s, 11.6 GB | LTX-2 Community License: free commercial use has a revenue limit |
+| **MiniMax H3 Flash** | 33.1 GB | 5 s, 864 × 480, with sound | 96 s, 11.8 GB | [MiniMax H3 Community License](https://huggingface.co/MiniMaxAI/MiniMax-H3/blob/main/LICENSE) |
+| **MiniMax H3 Flash 768p** | the same files | 5 s, 1344 × 768, with sound | 426 s, 23.7 GB | the same |
+| **MiniMax H3** | 35.5 GB | 5 s, 864 × 480, with sound | 268 s, 11.6 GB | the same |
 
-The figures are for one clip with the engine we install, with a memory limit set. A slower card takes longer, up to many minutes a clip, and we have not measured other computers. LTX-2.3 is the most detailed and stays closest to a picture it begins with, but it moves less. Clips wait while a song is made, stay with the song, and are listed in the library under **Videos**. They have no sound of their own.
+The figures are for one clip with the engine we install, with a memory limit set. A slower card takes longer, up to many minutes a clip, and we have not measured other computers. LTX-2.3 is the most detailed and stays closest to a picture it begins with, but it moves less. Clips wait while a song is made, stay with the song, and are listed in the library under **Videos**. MiniMax H3 makes sound along with the picture and keeps it in the clip's file; a music video uses the picture only. The other models make no sound.
+
+**MiniMax H3** has open weights and runs on this computer; it is also offered online below. **MiniMax H3 Flash** is a smaller version by Video Rebirth that needs six steps.
 
 #### Video models of an online service
 
@@ -507,10 +657,10 @@ Without a strong graphics card, a provider can make the clips with your own API 
 
 | Provider | Models | Its key |
 | --- | --- | --- |
-| **fal.ai** (recommended) | Seedance 2.6 Flash, Seedance 2.6, Kling 4.0, Wan 3.0, Veo 3.1 Fast | [fal.ai](https://fal.ai/dashboard/keys), or `FAL_KEY` |
-| **OpenRouter** | Seedance 2.6 Flash, Seedance 2.6, Wan 3.0, Veo 3.1 Fast | [OpenRouter](https://openrouter.ai/settings/keys), or `OPENROUTER_API_KEY` |
-| **Replicate** | Seedance 2.6 Flash, Seedance 2.6, Kling 4.0, Veo 3.1 Fast | [Replicate](https://replicate.com/account/api-tokens), or `REPLICATE_API_TOKEN` |
-| **WaveSpeedAI** | Seedance 2.6 Flash, Seedance 2.6, Kling 4.0, Wan 3.0, Veo 3.1 Fast | [WaveSpeedAI](https://wavespeed.ai/accesskey), or `WAVESPEED_API_KEY` |
+| **fal.ai** (recommended) | Seedance 2.6 Flash, Seedance 2.6, Kling 4.0, Wan 3.0, MiniMax H3, MiniMax H3 Max, Veo 3.1 Fast | [fal.ai](https://fal.ai/dashboard/keys), or `FAL_KEY` |
+| **OpenRouter** | Seedance 2.6 Flash, Seedance 2.6, Wan 3.0, MiniMax H3, MiniMax H3 Max, Veo 3.1 Fast | [OpenRouter](https://openrouter.ai/settings/keys), or `OPENROUTER_API_KEY` |
+| **Replicate** | Seedance 2.6 Flash, Seedance 2.6, Kling 4.0, MiniMax H3, Veo 3.1 Fast | [Replicate](https://replicate.com/account/api-tokens), or `REPLICATE_API_TOKEN` |
+| **WaveSpeedAI** | Seedance 2.6 Flash, Seedance 2.6, Kling 4.0, Wan 3.0, MiniMax H3, Veo 3.1 Fast | [WaveSpeedAI](https://wavespeed.ai/accesskey), or `WAVESPEED_API_KEY` |
 | **火山方舟 Volcengine** (China) | Seedance 2.6 Flash, Seedance 2.6 | [Volcengine](https://console.volcengine.com/ark/region:ark+cn-beijing/apiKey), or `ARK_API_KEY` |
 | **BytePlus ModelArk** | Seedance 2.6 Flash, Seedance 2.6 | [BytePlus](https://ai.byteplus.com/ark/region:ap-southeast-1/apiKey), or `BYTEPLUS_ARK_API_KEY` |
 
@@ -520,17 +670,6 @@ Without a strong graphics card, a provider can make the clips with your own API 
 - **Your key** is kept in `keys.json` beside the settings, readable by your user account only, and is sent only to its own provider. It is never shown again and is not in the log. **Remove key** deletes it.
 
 Clips are 720p. Seedance, Kling and Wan make up to 15 seconds here; Veo makes 4, 6 or 8 and no square ones. We wrote this from the providers' documentation and tested it against stand-ins, not yet with a paid account.
-
-### Cut it by hand
-
-Choosing themes in order is enough: the film arranges itself. To decide more, use the timeline below the picture, with the video above and the sound under it. **How to edit** explains it on the page.
-
-- Click a clip, then a theme or a picture, to change what it shows. Drag the line between two clips to change their length; it catches on the beats, and holding Alt switches that off.
-- Press S to cut at the playhead, Delete to remove a clip, and drag a clip to move it. Undo with ⌘Z or Ctrl+Z. The space bar plays and pauses.
-- **Add files…** takes your own pictures and videos, also from an image or video model. You can drop them on a clip, or take pictures and videos of other songs with **From the library…**. Only the picture of a video is used.
-- Drag the ends of the sound to export a part of the song.
-
-Your cuts are saved with the song. **Arrange automatically** goes back to the order of the themes.
 
 ## The library
 
@@ -572,7 +711,7 @@ Open **Settings** at the top right. The groups on the left hold one subject each
 
 | Group | What it holds |
 | --- | --- |
-| **General** | The language; **Reduce motion and disable smooth scrolling**, which scrolls at once and stops the glow of the player; in the desktop app, **Minimize to the tray when closed** |
+| **General** | The language; **Reduce motion and disable smooth scrolling**, which scrolls at once and stops the glow of the player; the [download source](INSTALL.md#download-sources); in the desktop app, **Show after minimizing or closing**, your [desktop pet](#the-desktop-pet) and **Quit completely** |
 | **Models** | **Use the recommended configuration** follows what was chosen for this computer's graphics card. **Choose my own** lets you pick streamed or staged generation and, with an NVIDIA card, the language model's precision and the memory-saving switches. Staged generation writes the whole song before rendering any audio: it needs less memory, and you hear nothing until the end. **Turn automatic configuration off** starts the service with its own defaults. |
 | **Models** · **Passes through the core** | How often each token goes through the shared layers of Flash's language model: 1, 2 or 3. The default is 2. |
 | **Models** · **Advanced · Inference engine** | The inference engine, the [audio.cpp version](AUDIOCPP.md#update-or-roll-back) and the [sd.cpp version](SDCPP.md#update-or-roll-back) |
@@ -598,6 +737,14 @@ ChatGPT, Claude, Cursor and Gemini CLI can use ACE Music for you: they write son
 
 In the Claude app this works in **Code**, where Claude can run programs on your computer. An assistant may ask before it runs a command. **Disconnect** takes the skill out again. For an assistant that supports MCP instead, the page shows the command to enter.
 
+### On this computer, without the internet
+
+The [editor](#the-editor) has an assistant of its own that works on the project you have open, with the same language model that [writes lyrics](#the-model-that-writes).
+
+Press **Assistant** in the editor and say what you want, for example *Add a 3-second title at the start*. Every step is shown and can be undone like your own changes. Before a clip that is charged to your account, the assistant asks you.
+
+Some models of other programs can write but not edit; the list says so. Small models make mistakes, so look at what they did.
+
 ### With the ACE Music API or the online MCP
 
 There are two ways to let an assistant make songs with ACE Music V1 and V1.1 Preview:
@@ -611,13 +758,39 @@ There are two ways to let an assistant make songs with ACE Music V1 and V1.1 Pre
 
 While an online model is chosen, `acemusic mcp` orders nothing until the assistant confirms that you agreed to pay for the song. A paused song is fetched, not ordered again.
 
+## The desktop pet
+
+Minimize or close the window of the desktop app and a pet takes its place on the desktop. It dances to the beat of your songs while ACE Music keeps running.
+
+<p align="center"><img src="images/desktop-pets.jpg" width="900" alt="The 24 pets with their names and their music"></p>
+
+The first time, it hatches from an egg, and a card tells you who it is: its own number, its birthday, its music and how rare it is. There are 24 kinds. Yours fits the songs in your library; while the library is empty, chance decides. Its size, colors, pattern and what it wears are drawn with it, so two of a kind seldom look the same. One egg in 64 holds a shiny one.
+
+<p align="center"><img src="images/desktop-pet-cards.jpg" width="900" alt="Three profile cards: a Mochi, a shiny Vixa and a Momo, each with number, birthday, size, color, pattern and clothes"></p>
+
+You have one pet at a time. It is shown under **Settings** › **General**; click it for its card. **Draw again** replaces it with another kind. That works twice, then the pet stays.
+
+| You | The pet |
+| --- | --- |
+| Play a song | Dances on the beat, and gets excited when the music does |
+| Make a song | Waits with you, and cheers when the song is ready |
+| Leave it alone for three minutes | Falls asleep |
+| Click, stroke, carry or shake it | Tells you what is playing, likes it, dangles, gets dizzy |
+| Point at it | Shows the buttons: previous, play, next, mini player and the window |
+| Double-click it | Makes way for the window |
+| Right-click it | Offers its card, the mini player, **Hide** and **Quit Completely** |
+
+It grows with the music you hear together and with every song you make: after half an hour, two hours and six hours it wears something new on its head. Each kind also has one moment of its own, with a movement and words that no other pet has. Which one, you find out by living with it.
+
+**Show after minimizing or closing** in **Settings** › **General** offers the **Mini player** instead, a small play bar that stays on top, or nothing at all.
+
 ## Stop ACE Music
 
 While ACE Music runs, the models stay in memory so that the next song starts at once. Stopping it gives that memory back.
 
 | You use | To stop |
 | --- | --- |
-| The desktop app | Close the window. The app stops the service it started. With **Minimize to the tray when closed** on, use **Stop service and quit** in the tray icon's menu. |
+| The desktop app | **Quit Completely**: in the menu of its icon in the menu bar or the tray, in the menu of the [desktop pet](#the-desktop-pet) (right-click), under **Settings** › **General**, or ⌘Q on a Mac. Closing the window does not stop it. |
 | The page in a browser | **Settings**, **Advanced**, then **Stop the service**, and confirm. The page then says **The service has stopped** and can be closed. |
 | A terminal | `acemusic service stop`, or Ctrl-C in the terminal that runs `acemusic serve` |
 
@@ -629,15 +802,17 @@ To use ACE Music again, open the desktop app, or run `acemusic service start` an
 
 ## The desktop window and the tray
 
-The desktop app can stay in the tray and keep the models loaded while its window is closed.
+The icon in the menu bar on a Mac, or in the tray on Windows and Linux, is there as long as ACE Music runs. Closing the window does not end it.
 
 | Action | Result |
 | --- | --- |
-| Close the window | Stops the service if this app started it. A service that was already running, started from a terminal for example, is left running. |
-| Close the window with **Minimize to the tray when closed** on | The window hides; the app and the service keep running |
-| Click the tray icon | Shows the window |
-| Tray menu, **Quit (keep service running)** | Closes the app; the page in a browser and the command keep working |
-| Tray menu, **Stop service and quit** | Shuts down the service, then closes the app |
+| Close or minimize the window | The [desktop pet](#the-desktop-pet) or the mini player takes its place; the app and the service keep running |
+| Click the icon | Shows its menu on a Mac, the window elsewhere |
+| Icon menu, **Open ACE Music** or **Settings…** | Brings the window back |
+| Icon menu, **Desktop Pet** or **Mini Player** | Puts the one or the other on the desktop, also after **Hide** |
+| Icon menu, **Check for Updates…** | Looks for a new version |
+| Icon menu, **Quit Completely** | Ends the app, the service and the models |
+| Application menu, **Close client (keep service running)** | Closes the app; the page in a browser and the command keep working |
 | Application menu, **Reconnect to service** | Goes back to the start screen and connects or starts again |
 | Application menu, **Show last saved file** | Shows the last downloaded song or score in the file manager |
 

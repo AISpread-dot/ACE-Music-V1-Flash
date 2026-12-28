@@ -18,7 +18,7 @@ The first time, the desktop shows its setup steps before starting anything:
 
 1. **This computer**: the graphics card, its memory and the system memory, found without Python.
 2. **How the models will run**: the configuration chosen for the card (language-model precision, streamed or staged, the memory switches), with a note when it has not been run on a card of that size. On Apple silicon the only choice is streamed or staged. "Choose my own" opens the choices; a changed choice is saved as your own and "Back to the recommendation" drops it.
-3. **Model files**: the folder that holds `lm` (or `lm-int8`, `lm-int4`, `lm-fp8`, `lm-mxfp8`), `dit` and `decoder`; on Apple silicon `lm-mlx-4bit` (or `lm`), `drafter`, `dit` and `decoder`. The page says what it found there and, when the chosen precision is not installed, which one will be loaded instead. **Download the models** on the same step fetches what the chosen configuration loads, from Hugging Face or ModelScope, into that folder (or a default one when none is chosen); it shows the size when known and lets you stop and resume. A private repository asks for an access token, which is used for the download and not saved.
+3. **Model files**: the folder that holds `lm` (or `lm-int8`, `lm-int4`, `lm-fp8`, `lm-mxfp8`), `dit` and `decoder`; on Apple silicon `lm-mlx-4bit` (or `lm`), `drafter`, `dit` and `decoder`. The page says what it found there and, when the chosen precision is not installed, which one will be loaded instead. **Download the models** on the same step fetches what the chosen configuration loads, from the [source that answers best](INSTALL.md#download-sources), into that folder (or a default one when none is chosen); it shows the size when known and lets you stop and resume. A private repository asks for an access token, which is used for the download and not saved.
 
 Setup lets you install several models together. ACE-Step 1.5 defaults to the 4B LM, 4B XL SFT DiT and official VAE. ScragVAE is optional. SheetSage2 + MERT transcribes reference songs. Each card links to its weight license.
 
@@ -26,11 +26,13 @@ If a download stays at 0% on macOS, check the active network’s **Proxies** set
 
 If the models are in **Downloads**, **Documents** or **Desktop**, macOS asks once whether ACE Music may open that folder, and again after an update. The service waits for the answer; after a few seconds the loading screen says so. Click **Allow**, or turn the folder on in **System Settings → Privacy & Security → Files and Folders**.
 
-**Model files** is one page: the recommended native models at the top and one library below, with the audio.cpp models and the [sd.cpp models](SDCPP.md) that draw [artwork](APP.md#artwork) and make [video clips](APP.md#video-clips-made-by-a-model). Filter it by what a model is for (songs, speech, stems, voice change, artwork, video generation and more), then by ability, language, size, license, status or whether it is already downloaded, or search it. Sort by our picks, popularity, release date or size. Popularity is the original model's Hugging Face likes, or GitHub stars, as of the date shown under the list. Pick a variant on the card, such as Flash Q4 or Q8. Some packages require access from the publisher. Cards marked **Download only** can save files locally but cannot start a session in the composer.
+**Model files** is one page: the recommended native models at the top and one library below, with the audio.cpp models and the [sd.cpp models](SDCPP.md) that draw [artwork](APP.md#artwork) and make [video clips](APP.md#video-clips-made-by-a-model). Filter it by what a model is for (songs, lyric writing, speech, stems, voice change, artwork, video generation and more), then by ability, language, size, license, status or whether it is already downloaded, or search it. Sort by our picks, popularity, release date or size. Popularity is the original model's Hugging Face likes, or GitHub stars, as of the date shown under the list. Pick a variant on the card, such as Flash Q4 or Q8. Some packages require access from the publisher. Cards marked **Download only** can save files locally but cannot start a session in the composer.
 
 The desktop app includes the model catalog so you can browse it offline. Setup adds the pinned audio.cpp engine to the download plan once, when you select a model that uses it. Native models and download-only packages skip it. Setup verifies the engine checksum before installation and reuses the installed build across app updates with the same engine. You can switch between compatible installed builds in advanced settings.
 
 The sd.cpp image models are optional and work the same way: Setup adds the recommended stable-diffusion.cpp engine to the plan once, checks it and every model file, and keeps files that several models share only once, in `sd.cpp/` in your model folder. They run beside any music model. On a computer the engine has no build for, Setup says so and they cannot be selected. Other engine versions are installed and selected in Settings.
+
+The models that [write lyrics](APP.md#the-model-that-writes) are optional too. Setup adds a pinned llama.cpp to the plan once, checks it and every file, and keeps the models in `llama.cpp/` in your model folder.
 
 On a fresh installation, choosing an audio.cpp generator replaces the initial Flash selection. Select Flash again to install both. Choices stay checked when you change the filter. Use **Start with** to choose which model loads first. Setup stores packages and generation recipes under `audio.cpp/` in your model folder.
 
@@ -121,24 +123,27 @@ between requests; each song does not reinstall dependencies or reload ready mode
 
 ## Desktop controls
 
-- Closing the window stops the service when this client started it, releasing the
-  models' memory, and leaves a service alone that was already running when the client
-  connected (started by the CLI, for example). If the service cannot be stopped, a
-  message says so and the service keeps running.
+- Closing or minimizing the window puts the desktop pet or the mini player in its place,
+  as chosen in Settings → General (`minimized` in `settings.json`: `pet`, `player` or
+  `none`). The client and the service keep running. Closed on the setup page, the client
+  ends, and the service with it when this client started it.
 - When the service that is already running comes from another version, for example one
   left running before an update, the client asks whether to restart it with its own
   version. Otherwise the window would show the earlier version's page. **Keep It** uses
   the running service. The client does not ask when `ACEMUSIC_HOST` names the address.
-- With **Minimize to the tray when closed** (Settings on the music page, shown in the
-  desktop only; saved as `close_to_tray` in `settings.json`), closing the window hides it
-  instead, and the client and the service keep running.
-- The tray icon is always there. A click shows the window; its menu has **Show ACE Music**,
-  **Quit** (the same rule as closing the window without the tray option),
-  **Quit (keep service running)** and **Stop service and quit**.
+- The icon in the menu bar or the tray is always there. Its menu has **Open ACE Music**,
+  **Settings…**, **Desktop Pet**, **Mini Player**, **Check for Updates…** and
+  **Quit Completely**. On Windows and Linux a click shows the window.
+- The small window is a page of the service (`/mini.html`) without native permissions. It
+  asks the client by opening an address below `/__desktop/`, and speaks with the music page,
+  which plays the song. The pets are drawn in `src/web/pets.js`; the odds of a shiny one
+  (`SHINY_ONE_IN`) and of every look (`LOOKS`) are set there, the number of draws
+  (`PET_DRAWS`) in `settings.rs`.
 - **Close client (keep service running)** closes the app while the detached service
   remains available to the CLI or browser.
-- **Stop service and quit** calls the existing graceful shutdown command. If shutdown
-  fails, the client stays open and shows the error.
+- **Quit Completely** (the menu of the icon, the application menu, a right-click on the small
+  window, Settings → General) ends the client, the service and the models. While a song is
+  being made it asks first. A service that does not answer is ended after a while.
 - **Reconnect to service** returns to the setup screen and connects or starts again.
 - Audio and score downloads use the native Save As dialog. **Show last saved file**
   reveals the most recent completed download. Failed downloads preserve existing files.

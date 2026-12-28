@@ -3,14 +3,17 @@ import {AudioPlayer, clock, playbackContext, startsPlayback} from "/player.js";
 import {TakeAudition} from "/compare.js";
 import {RegionPicker, snap, lineAfterEdit, sungLines} from "/editor.js";
 import {Score, inspectABC} from "/score.js";
-import {Studio} from "/studio.js";
 import {Spin} from "/spin.js";
 import {SpinView} from "/spin-view.js";
 import {applyStatic, language, languageNames, languages, serverText, setLanguage, t, unloaded} from "/i18n.js";
 import {savePrompt, setupPrompts} from "/prompts.js";
 import {setupProfile} from "/profile.js";
 import {Assistants} from "/assistants.js";
+import {LocalAi} from "/local-ai.js";
+import {SongWords} from "/song-words.js";
+import {audioRows, changed, modelOptions} from "/song-options.js";
 import {Providers} from "/providers.js";
+import {EncoderSetup, missing as encoderMissing} from "/encoder.js";
 import {setupReport, showLogs, showProblem} from "/report.js";
 
 const $ = (id) => document.getElementById(id);
@@ -22,6 +25,8 @@ let modelReady = false;
 let rawABC = "";
 let reference = null;   // Source audio for 1.5, an ABC score for Flash and YuE2.
 const cleanABC=(text)=>String(text||"").replace(/\s*<\/abc>\s*$/,"").trim();
+const sourceClips={voice:null,style:null};   // the songs whose clips sing and colour the new one
+let preparingClips = false;   // The clips of the chosen singer and style are being made.
 const SONG_TYPE = "application/x-ace-song";   // a library song being dragged
 // Language-model sampling: the defaults come from the service, once; the listener's changes stay.
 let samplingDefaults=null;
@@ -72,13 +77,14 @@ const VOCAL_LANGUAGES = [
   ["zh", "Chinese"],
 ];
 {
-  const select=$("form")?.elements.namedItem("language");
-  if(select) {
+  const field=$("form")?.elements.namedItem("language");
+  const list=$("vocal-languages")||(field?.tagName==="SELECT"?field:null);
+  if(list) {
     for(const [code,name] of [...VOCAL_LANGUAGES].sort((a,b)=>a[1].localeCompare(b[1],"en"))) {
       const option=document.createElement("option");
       option.value=code;
       option.textContent=`${name} (${code})`;
-      select.append(option);
+      list.append(option);
     }
   }
 }
@@ -102,6 +108,8 @@ const metadataCells = new Map(["bpm","keyscale","timesignature","duration","lang
   return [key,dd];
 }));
 let currentState="idle", lastInfo, audioView=["paused",0,0];
+// The small window of the desktop client, in place of the minimized main one.
+let mini, pets, savedPet;
 
 // Server-side stages on one time axis (seconds since the request started).
 let timeline = [], firstAudio, windowDecoded = false;
@@ -132,9 +140,17 @@ function error(message,retry) {
   const failed=Boolean(message)&&message===fault;
   fault="";
   if(message && unloaded(message)) serviceLost();      // which takes this back when the service answers
+  $("notice").dataset.kind="error";
   $("notice").textContent = message&&!failed ? serverText(message) : "";
-  if(failed) showProblem(serverText(message),retry);
+  if(failed) problem(serverText(message),retry);
 }
+// An online model without its key is not a fault to report: the way on is to enter the key.
+function problem(message,retry) {
+  if(message===serverText("Enter an ACE Music API key first")) { needsKey=true; enterSongKey(); return; }
+  showProblem(message,retry);
+}
+// Progress and results, in the same place but not in the colour of a failure.
+function notice(message) { error(message); $("notice").dataset.kind="info"; }
 // Browsers offer the AudioWorklet that streams the audio only to https or localhost pages;
 // elsewhere the player plays from a buffer, and the page says why.
 function secureAudioNotice() { if (!window.AudioWorkletNode) error(t("player.insecure")); }
@@ -255,10 +271,17 @@ function showScoreActions() {
   if(scoreTranscribed) $("score-retake").disabled=true;
   $("score-audio").disabled=wholeSongModel()||!modelReady||!(own||(score.edited&&score.source));
   $("song-score").disabled=!active||active.status!=="complete";
+  $("song-remix").hidden=$("song-score").hidden||!flashModel();
+  $("song-remix").disabled=$("song-score").disabled;
+  for(const id of ["song-singer","song-style"]) {
+    $(id).hidden=nonMusic||planOnly(active)||!flashModel();
+    $(id).disabled=$("song-score").disabled;
+  }
   // Any finished song with audio can be separated, uploads included.
+  $("song-project").hidden=planOnly(active);
   $("song-studio").hidden=$("song-visuals").hidden=$("song-spin").hidden=nonMusic||planOnly(active);
   if(previewTask==="visuals") visualsTab?.show();
-  $("song-studio").disabled=$("song-visuals").disabled=!active||!["complete","stopped"].includes(active.status);
+  $("song-project").disabled=$("song-studio").disabled=$("song-visuals").disabled=!active||!["complete","stopped"].includes(active.status);
   $("song-spin").disabled=active?.status!=="complete"||!spinReady();
   $("song-reference").hidden=planOnly(active)||!coverable();
   $("song-reference").disabled=!active||active.status!=="complete";
@@ -354,25 +377,35 @@ function editStatus(message, working=false) {
   $("edit-status").classList.toggle("working",working);
 }
 // Every edit goes through here. An uploaded song is encoded before its first one.
-async function editSong(payload) {
+async function editSong(payload,again=true) {
   const version=active;
   editStatus("");
-  if(needsEncoding(version)&&!await encodeSong(version)) return;
+  // After the encoder has been downloaded the edit goes on once, unless another song is open.
+  const next=again?()=>{ if(active===version) editSong(payload,false); }:null;
+  if(needsEncoding(version)&&!await encodeSong(version,next)) return;
   if(active!==version) return;
   await control("retake",payload,editStatus);
 }
+// What writes the words of a new song, in the simple form and in the advanced one.
+let songWords=null;
+// Whether the plan of a preview is shown to be changed, and the seed that came with it.
+let planOpen=false, planSeed="";
 // Only score-based covers wait for transcription. Running songs never block
 // Generate: submitting while busy appends the new song to the queue.
 let queueTimer = 0, queueActiveCount = 0;
 function showGenerate() {
   const busy=["queued","running","pausing"].includes(currentState);
-  const queueBusy=busy||queueActiveCount>0;
-  $("plan-preview").disabled=busy||!modelReady||Boolean(reference)||$("plan-fields").disabled;
+  const queueBusy=busy||(typeof queueActiveCount!=="undefined"&&queueActiveCount>0);
+  if($("plan-again")) $("plan-again").disabled=busy||!modelReady||Boolean(reference)||wholeSongModel();
+  if($("plan-preview")) $("plan-preview").disabled=busy||!modelReady||Boolean(reference)||wholeSongModel();
   $("export-form").disabled=Boolean(reference);
-  $("generate").disabled=!modelReady||Boolean(reference&&!reference.direct&&!reference.abc&&!reference.styleOnly);
+  $("generate").disabled=!modelReady||preparingClips||Boolean(reference&&!reference.direct&&!reference.abc&&!reference.styleOnly);
+  if($("sources")) $("sources").inert=preparingClips;
+  if(songWords?.blocked) $("generate").disabled=true;
   if($("generate").dataset.i18n!=="model.offline.button") {
     $("generate").textContent=t(queueBusy?"compose.add_queue":"compose.generate");
   }
+  $("stop").disabled=songWords?.writing!=="idea"&&(currentState==="pausing"||(!busy&&currentState!=="paused"));
 }
 // Set when a cover was clicked: play as soon as the song's first audio is here.
 let autoplay=false;
@@ -427,6 +460,8 @@ function showAudio(state, position, frontier) {
   buffering("audio",state);
   if (state==="playing") mark("audio_first_render");
   if (state==="playing" && active) hearing(active.id);
+  // Last, because it reads the words above.
+  mini?.send();
 }
 
 function showScore(state, position, frontier) {
@@ -912,6 +947,14 @@ document.querySelectorAll("[data-mode]").forEach((button)=>button.onclick=()=>{ 
 showView(stored("view-mode")||"list");
 
 // A click on a cover plays that song; on the playing song it pauses.
+/** Deleted elsewhere, or the songs folder is another one: nothing of it can be played any more. */
+function songGone(id, title) {
+  title ||= versions.get(id)?.song?.title || rendered.get(id)?.title || id.slice(0,8);
+  versions.delete(id);
+  if(active?.id===id && !spin?.on) { autoplay=false; displayVersion(null); }
+  error(t("song.gone",{name:title}));
+  loadHistory();
+}
 async function playSong(id) {
   secureAudioNotice();
   try {
@@ -919,7 +962,7 @@ async function playSong(id) {
     player.initialize().catch((e)=>console.error(e));      // start the audio output inside the click
     autoplay=true;
     openVersion(await (await api(`/api/sessions/${id}`)).json());
-  } catch(e) { error(e.message); }
+  } catch(e) { if(e.status===404) songGone(id); else error(e.message); }
 }
 // The song before or after the current one, in the order the library shows.
 function neighbour(step) {
@@ -954,6 +997,7 @@ function showSong() {
   $("previous").disabled=!neighbour(-1);
   $("next").disabled=!neighbour(1);
   $("bar-title").textContent=song.title;
+  mini?.send();
   spin?.view.show();
   $("song-like").setAttribute("aria-pressed",String(song.rating>0));
   $("song-dislike").setAttribute("aria-pressed",String(song.rating<0));
@@ -1160,7 +1204,7 @@ async function openPictures(version,choice) {
         if(!response.ok) throw new Error(t("error.request",{status:response.status}));
         await pictures.moved();
       },
-      film:openVisuals, settings:openProviders,
+      film:openFilm, settings:openProviders,
       problem:showProblem});
     await pictures.open(version,choice);
   } catch(e) { error(e.message); }
@@ -1228,7 +1272,7 @@ function showMedia(item) {
   const then=(work)=>async()=>{ try { work(await song()); } catch(e) { error(e.message); } };
   $("media-song").onclick=then((one)=>openVersion(one));
   $("media-edit").textContent=t(image?"library.media.pictures":"library.media.video");
-  $("media-edit").onclick=then((one)=>image?openPictures(one):openVisuals(one));
+  $("media-edit").onclick=then((one)=>image?openPictures(one):openFilm(one));
   if(!$("media").open) $("media").showModal();
 }
 $("media-close").onclick=()=>$("media").close();
@@ -1391,7 +1435,7 @@ async function loadHistory(append=false) {
       open.onclick=async()=>{
         autoplay=false;
         try { openVersion(await (await api(`/api/sessions/${item.id}`)).json()); }
-        catch(e) { error(e.message); }
+        catch(e) { if(e.status===404) songGone(item.id); else error(e.message); }
       };
       li.append(play,open);
       list.append(li);
@@ -1527,7 +1571,7 @@ async function newVersionFromRow(id) {
     delete options.upload;
     options.seed=-1;
     if(!options.workspace) options.workspace=details.song?.workspace||workspace;
-    const wasBusy=["queued","running","pausing"].includes(currentState)||queueActiveCount>0;
+    const wasBusy=["queued","running","pausing"].includes(currentState)||(typeof queueActiveCount!=="undefined"&&queueActiveCount>0);
     autoplay=!wasBusy&&Boolean(options.streaming)&&options.music!==false;
     if(autoplay) player.initialize().catch(()=>{});
     const before=performance.now();
@@ -1572,7 +1616,6 @@ document.querySelectorAll("[data-copy]").forEach((button)=>button.onclick=async(
   await navigator.clipboard.writeText($(button.dataset.copy).textContent);
   flash(button,"song.copied");
 });
-setupPrompts();
 // Keep this song's description and lyrics as a prompt, named after the song.
 $("song-prompt-save").onclick=()=>{
   if(active) savePrompt({caption:active.options.caption,lyrics:active.options.lyrics,name:$("song-title").value})
@@ -1589,7 +1632,7 @@ $("song-reference").onclick=()=>{
 const INPUT_FILE_FORMAT="acemusic-generation-inputs";
 function directInputs(source) {
   return source && typeof source==="object" && !Array.isArray(source) &&
-    (!source.model||source.model==="flash") && !source.upload && !source.score && !source.reference_id;
+    (!source.model||source.model==="flash") && !source.upload && !source.score && !source.reference_id && !source.voice && !source.style;
 }
 function showInputExport(version) {
   const button=$("export-inputs");
@@ -1721,18 +1764,22 @@ function applyGenerationInputs(options) {
     else field.value=value??"";
   }
   if(options.sampling && (!options.model||options.model==="flash")) fillSampling(options.sampling);
-  if(options.plan_caption) $("plan-editor").open=true;
+  planOpen=Boolean(options.plan_caption);
+  if(options.plan_caption && $("plan-editor")) $("plan-editor").open=true;
   $("form").elements.output.value=wholeSongModel()||!options.abc?"audio":options.music?"both":"score";
-  $("instrumental").checked=!String(options.lyrics||"").replace(/\[[^\]]*\]/g," ").trim()&&!options.language;
-  showInstrumental();
+  if($("instrumental")) {
+    $("instrumental").checked=!String(options.lyrics||"").replace(/\[[^\]]*\]/g," ").trim()&&!options.language;
+    showInstrumental();
+  }
+  chooseClips(options);
   showOutput();
+  songWords?.filled();
 }
 $("reuse-inputs").onclick=()=>{
   if(!active) return;
   if(planOnly(active) && !wholeSongModel()) {
     reference=null;
     showReference();
-    $("plan-editor").open=true;
   }
   applyGenerationInputs(versionInputs(active));
   flash($("reuse-inputs"),"history.reused");
@@ -1833,7 +1880,8 @@ $("export-sheet").onclick=()=>{
 // elsewhere use the same value. A failed export leaves the form untouched.
 $("export-form").onclick=()=>{
   const form=$("form");
-  if(reference||wholeSongModel()||!form.reportValidity()) return;
+  if(songWords.simple) songWords.choose("advanced");
+  if(reference||wholeSongModel()||!formReady()) return;
   try {
     const options=formRequest(form);
     for(const [name,value] of Object.entries(options)) {
@@ -1866,7 +1914,7 @@ async function importGenerationInputs(file) {
     $("form").reset();
     if(samplingDefaults&&!options.sampling) fillSampling(samplingDefaults);
     applyGenerationInputs(options);
-    error(t("inputs.imported"));
+    notice(t("inputs.imported"));
   } catch(e) { error(e.message); }
 }
 $("import-inputs").onclick=()=>$("inputs-file").click();
@@ -1912,11 +1960,11 @@ function changeState(state) {
   if(active) active.status=state;
   showGenerationProgress();
   showScoreActions();
-  $("stop").disabled=state==="pausing"||(!busy&&state!=="paused");
 }
 
 // Each percentage belongs to the displayed stage, never to the whole job.
 function showGenerationProgress() {
+  mini?.send();
   const progress=active?.progress;
   const row=$("generation-progress");
   row.hidden=!progress || !["running","pausing","paused"].includes(currentState);
@@ -1959,6 +2007,12 @@ function setMetadata(metadata) {
   // The language model may rewrite the description; show what the song was made from.
   if(metadata.caption) $("song-caption").textContent=metadata.caption;
 }
+/** Quarter notes per minute of a score's tempo line; undefined without one. */
+function scoreTempo(abc) {
+  const tempo=abc.match(/^Q:\s*(?:(\d+)\/(\d+)\s*=\s*)?(\d+(?:\.\d+)?)\s*$/m);
+  const bpm=tempo ? Number(tempo[3])*(tempo[1] ? 4*tempo[1]/tempo[2] : 1) : 0;
+  return Number.isFinite(bpm) && bpm>0 ? Number(bpm.toFixed(1)) : undefined;
+}
 // Uploads have no generated plan. Use the saved ABC and audio length both
 // after transcription and on replay, without turning them into model inputs.
 function showUploadMetadata(version, abc, seconds) {
@@ -1971,11 +2025,8 @@ function showUploadMetadata(version, abc, seconds) {
     if (!/^[A-Za-z]:/.test(field)) break;
     const meter=field.match(/^M:\s*([1-9]\d*\/[1-9]\d*)$/);
     if (meter) values.timesignature=meter[1];
-    const tempo=field.match(/^Q:\s*(?:(\d+)\/(\d+)\s*=\s*)?(\d+(?:\.\d+)?)$/);
-    if (tempo) {
-      const bpm=Number(tempo[3])*(tempo[1] ? 4*tempo[1]/tempo[2] : 1);
-      if (Number.isFinite(bpm) && bpm>0) values.bpm=Number(bpm.toFixed(1));
-    }
+    const bpm=scoreTempo(field);
+    if (bpm) values.bpm=bpm;
     if (field.startsWith("K:")) {
       const key=field.match(/^K:\s*([A-G])([#b]?)\s*(m|min|minor|maj|major)?$/);
       if (key) {
@@ -2056,8 +2107,11 @@ async function consume(event, version, token, replay=false) {
         if(key==="language") setLanguageFieldValue(fields[key],value);
         else fields[key].value=value;
       }
-      fields.seed.value=version.options.seed;
-      $("plan-editor").open=true;
+      fields.seed.value=planSeed=String(version.options.seed);
+      planOpen=true;
+      showOptions();
+      if($("plan-editor")) $("plan-editor").open=true;
+      if($("plan")) $("plan").scrollIntoView({block:"nearest"});
     }
   }
   if (event.event==="abc") {
@@ -2175,7 +2229,11 @@ async function watch(version, token, cursor=0, replay=false) {
     }
   } catch(e) {
     if (token===epoch) {
-      if(e.status===404) { error(serverText(e.message)); spin?.lost(version.id); return; }   // deleted elsewhere
+      if(e.status===404) {
+        spin?.lost(version.id);
+        songGone(version.id,version.song?.title);
+        return;
+      }
       error(t("error.reconnect",{message:serverText(e.message)}));
       setTimeout(()=>{if(token===epoch) watch(version,token,cursor,replay);},1100);
     }
@@ -2229,6 +2287,7 @@ function displayVersion(version, fresh=false) {
   $("retake-until").value="";
   ownLength=ownNext=false; playUntil=0;
   editStatus("");
+  encoder.leave();
   $("retake-lyrics").value=version?.options?.lyrics||"";
   $("variation-strength").value=100;
   $("retake-hissyfilter").checked=Boolean(version?.options?.hissyfilter);
@@ -2272,40 +2331,85 @@ async function control(action, payload={}, report=error) {
   }
 }
 
-$("form").addEventListener("submit",(e)=>{
+$("form").addEventListener("submit",async(e)=>{
   e.preventDefault();
-  if(needsKey) { enterSongKey(); return; }
+  // Writing and preparing take a while: the song is made of what was chosen when it was asked for.
+  const {simple}=songWords, cover=reference;
+  if(simple) {
+    if(!modelReady||$("generate").disabled) return;
+    if(needsKey) { enterSongKey(); return; }
+    if(!songWords.idea()) return;
+    // The song starts by itself once its words are written, so its sound is asked for in this click.
+    const {streaming}=$("form").elements;
+    if(streaming.checked&&!streaming.disabled) player.initialize().catch((failure)=>console.error(failure));
+  }
+  // Before the words, which are written anew each time: a clip can still be refused.
+  const clips=await clipOptions();
+  if(!clips) return;
+  const words=simple ? await songWords.song(cover?.lyrics) : {};
+  if(!words) return;
   // 1.5 reads the recording by ID. Only score-based covers need the
   // transcribed duration here, since they never send the original ID.
-  if(!reference) { startSong(); return; }
-  if(reference.direct) { startSong({reference_id:reference.id,abc:false,music:true}); return; }
-  if(!reference.abc&&!reference.styleOnly) return;
-  const extra={};
-  if(reference.seconds>0&&!$("form").elements.duration.value) {
-    extra.duration=onlineModel() ? Math.min(360,Math.max(30,Math.ceil(reference.seconds))) :
-      lastInfo?.model==="yue2" ? Math.min(360,Math.max(1,Math.ceil(reference.seconds))) :
-      Math.round(reference.seconds*100)/100;
-  }
-  if(!reference.styleOnly) {
-    Object.assign(extra,{score:reference.abc,abc:true,music:true});
+  if(!cover) { startSong({...clips,...words},false,simple); return; }
+  if(cover.direct) { startSong({reference_id:cover.id,abc:false,music:true,...words},false,simple); return; }
+  if(!cover.abc&&!cover.styleOnly) return;
+  const extra={...clips,...words};
+  if(!cover.styleOnly) {
+    Object.assign(extra,{score:cover.abc,abc:true,music:true});
     // Another voice can sing it: a man's song an octave or a fourth higher for a woman, a
     // woman's lower for a man. "o" moves the vocal line by octaves, "s" the whole score by semitones.
     const shift=$("reference-voice").value, amount=Number(shift.slice(1))||0;
     if(shift[0]==="o"&&amount) extra.score_octaves=amount;
     if(shift[0]==="s"&&amount) extra.score_semitones=amount;
+    // A remix: another tempo, chords of the model's choice, and the description as it is written.
+    if(flashModel()) {
+      const caption=(words.caption??$("form").elements.caption.value).trim();
+      const speed=Number($("reference-speed").value);
+      if(scoreTempo(cover.abc)&&speed!==100) extra.score_speed=speed/100;
+      if($("reference-chords").value==="0") extra.score_chords=false;
+      if($("reference-exact").checked&&!shownField("plan_caption",simple)&&caption) {
+        extra.plan_caption=caption.slice(0,2048);
+      }
+    }
   }
-  startSong(extra);
+  if(!shownField("duration",simple)&&cover.seconds>0) {
+    extra.duration=onlineModel() ? Math.min(360,Math.max(30,Math.ceil(cover.seconds))) :
+      lastInfo?.model==="yue2" ? Math.min(360,Math.max(1,Math.ceil(cover.seconds))) :
+      Math.round(cover.seconds*100)/100;
+    // The same bars at another tempo take another time.
+    const bpm=Number(shownField("bpm",simple)), own=cover.abc?scoreTempo(cover.abc):0;
+    if(!extra.score_speed && !onlineModel() && bpm>0 && own) extra.duration=Math.min(600,Math.max(1,Math.round(extra.duration*own/bpm*100)/100));
+  }
+  startSong(extra,false,simple);
 });
+// A setting the simple form does not show is left to the model.
+const shownField=(name,simple=songWords?.simple)=>simple ? "" : $("form").elements[name].value.trim();
+function formReady(simple=songWords?.simple) {
+  const form=$("form");
+  if(simple) return form.elements.batch.reportValidity();
+  // A field that is put away has to be in view to say what is wrong with it.
+  const wrong=[...form.elements].find((field)=>field.willValidate&&!field.validity.valid);
+  if(wrong&&$("options").contains(wrong)) {
+    showOptionPane(wrong.closest(".settings-pane").id.slice("options-".length));
+    if(!$("options").open) $("options").showModal();
+  }
+  return form.reportValidity();
+}
 // Use the same inputs for preview, generation and draft export.
-function formRequest(form) {
+function formRequest(form,simple=songWords?.simple) {
   const values=Object.fromEntries(new FormData(form));
+  if(simple) {
+    const {streaming}=form.elements;
+    return {caption:values.caption,lyrics:values.lyrics,batch:values.batch,abc:false,music:true,streaming:!streaming.disabled&&streaming.checked};
+  }
   if(lastInfo?.model==="audiocpp") values.audiocpp_options=audioTaskOptions();
   values.abc=values.output!=="audio";
   values.music=values.output!=="score";
   delete values.output;
   if(!values.plan_caption?.trim()) {
     if(values.plan_caption_prompt) {
-      $("plan-editor").open=true;
+      planOpen=true;
+      showOptions();
       form.elements.plan_caption.focus();
       throw new Error(t("plan.required"));
     }
@@ -2331,26 +2435,35 @@ $("plan-clear").onclick=()=>{
     fields[key].value="";
   }
   fields.plan_caption_prompt.checked=false;
+  if(fields.seed.value===planSeed) fields.seed.value="-1";
+  planOpen=false;
+  showOptions();
 };
+// Another plan than the last one, from the description as it is now.
+$("plan-again").onclick=()=>$("plan-preview").click();
 $("plan-preview").onclick=()=>{
-  if(!reference&&!wholeSongModel()) startSong({abc:false,music:false,batch:1,streaming:false},{preview:true});
+  if($("options")) $("options").close();
+  if(planOpen && $("plan-clear")) $("plan-clear").click();
+  if(!reference&&!wholeSongModel()) startSong({abc:false,music:false,batch:1,streaming:false},true);
 };
 
 // A preview overrides the output mode for this request only.
-async function startSong(extra={}, {preview=false, noteEl=null}={}) {
+async function startSong(extra={},preview=false,simple=songWords?.simple,noteEl=null) {
+  if(typeof preview==="object"&&preview!==null) {
+    noteEl=preview.noteEl||null;
+    preview=Boolean(preview.preview);
+  }
   if(!modelReady) return;
+  if(needsKey) { enterSongKey(); return; }
   const form=$("form");
   // Cap long requests before the browser checks the rest of the form.
   for (const field of [form.elements.duration, form.elements.max_duration]) {
     if (field.validity.rangeOverflow) field.value = field.max;
   }
-  if(!form.reportValidity()) {
-    const bad=form.querySelector(":invalid");
-    if(bad) {
-      if(noteEl) noteEl.textContent=bad.validationMessage;
-      bad.scrollIntoView({behavior:motion.checked?"instant":"smooth",block:"center"});
-      bad.focus({preventScroll:true});
-      form.reportValidity();
+  if(!formReady(simple)) {
+    if(noteEl) {
+      const bad=form.querySelector(":invalid");
+      if(bad) noteEl.textContent=bad.validationMessage;
     }
     return;
   }
@@ -2358,10 +2471,10 @@ async function startSong(extra={}, {preview=false, noteEl=null}={}) {
     error("");
     if(noteEl) noteEl.textContent="";
     leaveSpinSongs();
-    const values={...formRequest(form),workspace,...extra};
+    const values={...formRequest(form,simple),workspace,...extra};
     const snapshot=preview?JSON.stringify([...new FormData(form)]):null;
     $("plan-preview").disabled=true;
-    const wasBusy=["queued","running","pausing"].includes(currentState)||queueActiveCount>0;
+    const wasBusy=["queued","running","pausing"].includes(currentState)||(typeof queueActiveCount!=="undefined"&&queueActiveCount>0);
     $("generate").disabled=true;
     // A streamed song starts playing by itself when its first audio arrives; the audio
     // output has to be started here, inside the click.
@@ -2380,8 +2493,14 @@ async function startSong(extra={}, {preview=false, noteEl=null}={}) {
     loadHistory();       // a batch queues further songs; they are listed in the history
     refreshQueue();
   } catch(err) {
+    // A description the user can correct belongs under Generate, unless the form is hidden or covered.
+    const inline=err.status===400 && (err.message==="caption is required and combined text must fit 4096 characters" ||
+      err.message==="The description and lyrics must fit 4096 characters together") &&
+      $("notice").checkVisibility?.({visibilityProperty:true,opacityProperty:true}) && !document.querySelector("dialog[open]");
+    if(inline) fault="";
     error(err.message);
     if(noteEl) noteEl.textContent=serverText(err.message);
+    if(inline) $("notice").scrollIntoView({block:"nearest"});
     changeState(active?.status||"idle");
   }
 }
@@ -2467,7 +2586,7 @@ for(const step of document.querySelectorAll(".count .step")) step.onclick=()=>{
   field.value=Math.min(+field.max,Math.max(+field.min,(+field.value||1)+ +step.dataset.step));
 };
 $("pause").onclick=()=>control(active?.status==="paused"?"resume":"pause");
-$("stop").onclick=()=>control("stop");
+$("stop").onclick=()=>songWords.writing==="idea"?songWords.stop():control("stop");
 // Keep the PCM mix chosen when the song was opened. A live preview stays a
 // preview for this visit; opening a finished song uses its final track mix.
 // Seeking must not download and replace the entire recording or change its level.
@@ -2575,7 +2694,8 @@ $("rerender").onclick=()=>{
   const strength=Number($("variation-strength").value)/100;
   editSong({rerender:true,...(strength===1?{}:{strength}),seed:seedForRetake(),...retakeFilter()});
 };
-async function encodeSong(version) {
+const encoder=new EncoderSetup({ask:async(path,body)=>(await api(path,body)).json()});
+async function encodeSong(version,again) {
   if(encoding.has(version.id)) return false;
   encoding.add(version.id);
   editStatus(t("retake.encoding"),true);
@@ -2586,10 +2706,10 @@ async function encodeSong(version) {
     if(active===version) editStatus("");
     return true;
   } catch(e) {
-    // The desktop app can install the encoder itself; elsewhere the message names the command.
-    const desktop=new URLSearchParams(location.search).get("client")==="desktop";
-    if(desktop&&e.message.startsWith("Install the audio encoder first")) location.assign("/__desktop/setup?add=encoder");
-    else if(active===version) editStatus(e.message);
+    if(active!==version) return false;
+    const offered=again&&encoderMissing(e.message);
+    editStatus(offered?"":e.message);
+    if(offered) encoder.offer(again);
     return false;
   }
   finally { encoding.delete(version.id); showSection(); }
@@ -2607,7 +2727,8 @@ $("score-audio").onclick=()=>{
     });
     return;
   }
-  startSong({score:cleanScore,abc:true,music:true},{noteEl:$("score-note")});
+  if(songWords?.simple) songWords.choose("advanced");
+  startSong({score:cleanScore,abc:true,music:true},false,false,$("score-note"));
 };
 $("score-retake").onclick=()=>{
   try { control("retake",{abc_prefix:score.retakePrefix(),seed:seedForRetake()}); }
@@ -2788,13 +2909,33 @@ function confirmSwitch(choice, launch) {
   dialog.showModal();
 }
 
+// The music models for the editor. A change is confirmed in the same window as here.
+async function songModels() {
+  const [launch,found]=await Promise.all(["/api/launch","/api/models/installed"].map(async path=>(await api(path)).json()));
+  const current={model:"flash",step_vae:"official",...launch,...(onlineModel(launch)?{model:launch.model}:{})};
+  if(launch.model_source==="cli") {
+    return [{name:switchLabel(current),current:true}];
+  }
+  return installedChoices(found,launch).filter(choice=>choice.model!=="audiocpp"||found.audiocpp.models[choice.audiocpp]==="music").map(choice=>({
+    name:switchLabel(choice),
+    current:Object.keys(choice).every(key=>current[key]===choice[key]),
+    use:async()=>{
+      if(onlineModel(choice) && !found.api.key) {
+        await openProviders("ACE Music API");
+        if(!(await (await api("/api/models/installed")).json()).api?.key) return;
+      }
+      confirmSwitch(choice,launch);
+    },
+  }));
+}
+
 let modelScan=0;
 let previewTask=null;
 const taskDrafts=new Map();
 
-function storeDraft(kind,caption,lyrics,seed) {
+function storeDraft(kind,caption,lyrics,seed,typed=false) {
   try {
-    sessionStorage.setItem(draftKey+"-"+kind,JSON.stringify({caption,lyrics,seed}));
+    sessionStorage.setItem(draftKey+"-"+kind,JSON.stringify({caption,lyrics,seed,typed}));
   } catch { /* In-memory drafts still work without session storage. */ }
 }
 
@@ -2851,20 +2992,29 @@ $("task-preview").oninput=()=>{
   if(!previewTask) return;
   const draft={caption:$("draft-caption").value,lyrics:$("draft-lyrics").value};
   taskDrafts.set(previewTask,draft);
-  storeDraft(previewTask,draft.caption,draft.lyrics,"-1");
+  storeDraft(previewTask,draft.caption,draft.lyrics,"-1",true);
 };
 // What is missing before the first song, and the way to it: a model, or the key of an online one.
-let needsKey=false, startState="";
+// With a model on this computer the key is never the only way on: that model can be used instead.
+let needsKey=false, localSongs=false, startState="";
+const madeHere=(found)=>installedChoices(found,{saved:{}}).some(choice=>!onlineModel(choice)&&
+  (choice.model!=="audiocpp"||found.audiocpp.models[choice.audiocpp]==="music"));
+async function chooseModel() {
+  if($("model-switcher").hidden) await openTaskModels("music",false);
+  $("model-switcher").scrollIntoView({block:"center"});
+  $("installed-models").querySelector("button:not(:disabled)")?.focus({preventScroll:true});
+}
 async function showStart(again=false) {
   const info=lastInfo, box=$("start-guide"), online=onlineModel(info);
   const state=online||info?.readiness==="failed" ? info.readiness+info.model : "";
-  if(!state) { startState=""; needsKey=false; box.hidden=true; return; }
+  if(!state) { startState=""; needsKey=localSongs=false; box.hidden=true; return; }
   if(state===startState && !again) return;
   startState=state;
   let found;
   try { found=await (await api("/api/models/installed")).json(); } catch { startState=""; return; }
   if(state!==startState) return;
   needsKey=online && found.api?.key===false;
+  localSongs=needsKey && madeHere(found);
   const none=!online && found.api && !installedChoices(found,{saved:{}}).some(choice=>!onlineModel(choice));
   box.hidden=!needsKey && !none;
   if(box.hidden) return;
@@ -2872,18 +3022,23 @@ async function showStart(again=false) {
   say("start-title",needsKey?"start.key.title":"start.title");
   say("start-text",needsKey?"start.key.text":"start.text");
   say("start-online",needsKey?"providers.enter":"start.online");
-  $("start-online").onclick=needsKey?enterSongKey:async()=>{
-    if($("model-switcher").hidden) await openTaskModels("music",false);
-    $("model-switcher").scrollIntoView({block:"center"});
-    $("installed-models").querySelector("button")?.focus({preventScroll:true});
-  };
+  $("start-online").onclick=needsKey?enterSongKey:chooseModel;
+  $("start-local").hidden=!localSongs;
+  $("start-local").onclick=chooseModel;
   const add=$("start-add");
-  add.hidden=needsKey;
+  add.hidden=localSongs;
   add.href=DESKTOP_CLIENT?"/__desktop/setup?task=music":"https://github.com/ACE-Music/ACE-Music-V1-Flash/blob/main/docs/INSTALL.md";
   add.target=DESKTOP_CLIENT?"":"_blank";
   add.rel="noopener";
 }
-function enterSongKey() { return openProviders("ACE Music API"); }
+async function enterSongKey() {
+  await showStart(true);                    // which knows whether there is a model here to go back to
+  const local=$("providers-local");
+  const closed=openProviders("ACE Music API");
+  local.hidden=!localSongs;
+  local.onclick=()=>{ $("settings-dialog").close(); if(!$("spin").hidden) spin.view.close(); chooseModel(); };
+  return closed;
+}
 $("generation-model").onclick=()=>openTaskModels(lastInfo?.audio_kind||"music",false);
 async function openTaskModels(requested,preview) {
   const panel=$("model-switcher");
@@ -3067,66 +3222,31 @@ $("lora-open").onclick=async()=>{
   }
 };
 
-const wholeSongModel=()=>["ace-step-1.5","yue2","ace-step-1.0","audiocpp","acemusic-api"].includes(lastInfo?.model);
-// Only offer playback modes supported by both the model and the service.
-function supportsStreaming(info) {
-  if (!info?.model || info.model === "flash") return true;
-  return ["audiocpp","ace-step-1.5","acemusic-api"].includes(info.model) && info.streaming === true;
-}
+// The others write a score or a plan of their own, or none, and make whole songs only.
+const wholeSongModel=()=>!modelOptions(lastInfo).output;
+// What the loaded model can be asked for, by name (song-options.js).
+let options=modelOptions();
 function showGenerationControls(info) {
-  const whole=wholeSongModel();
-  const native=info.model==="yue2";
-  const step10=info.model==="ace-step-1.0";
-  const online=onlineModel(info);
-  const form=$("form");
-  if(whole) {
-    form.elements.output.value="audio";
-    // Keep whole-song playback as the initial choice on the optional models.
-    // Polling readiness must never undo a user's choice.
-    // A song made online waits its turn there, so what there is of it plays at once.
-    if(form.elements.streaming.dataset.model!==info.model) form.elements.streaming.checked=online;
+  options=modelOptions(info);
+  const whole=wholeSongModel(), {elements}=$("form"), {streaming}=elements;
+  if(whole) elements.output.value="audio";
+  // Each model begins with its own choice. Polling readiness must never undo a user's.
+  if((streaming.dataset.model||"flash")!==(info.model||"flash")) streaming.checked=Boolean(options.streaming?.on);
+  streaming.dataset.model=info.model||"flash";
+  for(const row of document.querySelectorAll("[data-has]")) {
+    const limits=options[row.dataset.has];
+    row.hidden=!limits;
+    for(const field of row.matches("fieldset")?[row]:row.querySelectorAll(":scope > :is(fieldset,input,select)")) {
+      field.disabled=!limits;
+      for(const limit of ["min","max","step"]) if(limits?.[limit]!=null) field[limit]=String(limits[limit]);
+    }
   }
-  form.elements.duration.placeholder=whole?"-1 · "+t("compose.auto"):t("compose.auto");
-  $("yue2-plan").hidden=!native;
-  $("yue2-plan").disabled=!native;
-  if(!whole && form.elements.streaming.dataset.model) form.elements.streaming.checked=true;
-  form.elements.streaming.dataset.model=whole?info.model:"";
-  $("streaming-choice").hidden=!supportsStreaming(info);
-  $("flash-output").hidden=!supportsStreaming(info) && !native;
-  const coverSection=$("reference")?.closest?.(".form-section");
-  if(coverSection) coverSection.hidden=!coverable(info);
-  $("reference").hidden=!coverable(info);
-  const songLegend=$("song-section-legend");
-  if(songLegend) songLegend.hidden=info.model==="audiocpp"&&(info.audio_kind||"music")!=="music";
-  for (const id of ["output-choice","flash-sampling","profile-open"]) $(id).hidden=whole;
-  $("flash-sampling").disabled=whole;
-  $("plan-fields").disabled=whole;
-  $("plan-fields").hidden=whole;
-  $("plan-title").hidden=whole;
-  $("timing-title").hidden=!whole;
-  $("input-files").hidden=whole;
-  for(const name of ["concurrency","bpm","keyscale","timesignature"]) {
-    const field=form.elements.namedItem(name);
-    field.disabled=name==="concurrency"?whole:native||step10||online||info.model==="audiocpp";
-    field.closest("label").hidden=field.disabled;
-  }
-  const langField=form.elements.language;
-  if(langField) langField.closest("label").hidden=whole;
+  elements.duration.placeholder=options.duration?.first>0?String(options.duration.first):(options.duration?.auto?"-1 · ":"")+t("compose.auto");
+  if($("plan")) $("plan").disabled=!options.plan;
+  $("profile-open").hidden=$("input-files").hidden=whole;
   if(typeof showInstrumental==="function") showInstrumental();
-  // The service draws its own seed, and takes a length but no upper limit.
-  for(const name of ["seed","max_duration"]) {
-    const field=form.elements.namedItem(name);
-    field.disabled=online;
-    field.closest("label").hidden=online;
-  }
-  $("compose-more").hidden=online;
-  for (const input of [form.elements.duration,form.elements.max_duration]) {
-    input.min=native?"1":whole?"10":".08";
-    input.max=step10?"240":native||online?"360":"600";
-    input.step=whole?"1":".01";
-  }
-  if(whole) form.elements.duration.min="-1";
   if(info.model==="audiocpp") audioTaskFields(info);
+  else clearAudioRows();
   showOutput();
 }
 const draftKey="acemusic-restart-draft";
@@ -3139,6 +3259,8 @@ function restoreTaskDraft(kind) {
     sessionStorage.removeItem(draftKey+"-"+kind);
     if (draft) {
       for (const name of ["caption","lyrics","seed"]) $("form").elements[name].value=draft[name];
+      // Somebody typed it, in fields the simple form does not have.
+      if (draft.typed && (draft.caption||draft.lyrics)) { store("compose-mode","advanced"); songWords?.filled(); }
     }
   } catch { /* Storage can be disabled in a private window. */ }
 }
@@ -3154,45 +3276,34 @@ function audioTaskFields(info) {
   const title=kind==="tts"?"task.text":kind==="sfx"?"task.effect":"compose.caption";
   $("compose-title").dataset.i18n="task."+kind;
   $("compose-title").textContent=t("task."+kind);
-  const label=caption.closest("label").querySelector("span");
+  const label=$("caption-label");
   label.dataset.i18n=title;
   label.textContent=t(title);
   caption.placeholder=music?t("compose.caption.placeholder"):t("create."+kind+"_hint");
-  lyrics.closest("label").hidden=lyrics.disabled=!info.supports_lyrics;
+  lyrics.closest(".field").hidden=lyrics.disabled=!info.supports_lyrics;
   for(const id of ["random","prompts-open","prompt-save"]) $(id).hidden=!music;
-  $("plan-editor").hidden=!info.supports_duration;
-  for(const name of ["duration","max_duration"]) {
-    const input=form.elements[name];
-    input.closest("label").hidden=input.disabled=!info.supports_duration || name==="max_duration";
-  }
-  form.elements.duration.max=String(info.duration_max||600);
-  if(info.duration_default>0) form.elements.duration.placeholder=String(info.duration_default);
   // Polls must not reset edits, focus or the selected speaker.
   const signature=JSON.stringify([info.audiocpp,info.audiocpp_version,info.audiocpp_fields,language]);
   if(box.dataset.signature===signature) return;
   const previous=box.dataset.recipe===info.audiocpp ? audioTaskOptions() : {};
+  clearAudioRows();
   box.dataset.signature=signature;
   box.dataset.recipe=info.audiocpp;
-  box.replaceChildren();
-  const names={instruct:"create.tone",voice_id:"task.voice",speed:"task.speed",negative_prompt:"task.negative",
-    language:"meta.language",temperature:"sampling.temperature",top_k:"sampling.top_k",
-    num_inference_steps:"task.steps",num_steps:"task.steps",loop_depth:"settings.loop_depth",
-    guidance_scale:"compose.cfg",sampler_mode:"compose.sampler",generate_score:"task.score",
-    stream_chunk_policy:"task.window",stream_frames_per_event:"task.frames",enable_thinking:"task.thinking"};
-  for(const [key,spec] of Object.entries(info.audiocpp_fields||{})) {
-    const row=document.createElement("label");
+  for(const {key,spec,group,label,name} of audioRows(info.audiocpp_fields)) {
+    const row=document.createElement("label"), inForm=group==="form";
     const title=document.createElement("span");
-    title.textContent=names[key]?t(names[key]):key.replaceAll("_"," ");
+    title.textContent=label?t(label):name;
     const input=document.createElement(spec.type==="enum"?"select":"input");
     input.dataset.option=key;
     input.dataset.kind=spec.type;
     const value=previous[key]??spec.default;
     if(spec.type==="enum") {
-      if(value==null) input.add(new Option(t("compose.auto"),""));
+      if(spec.default==null) input.add(new Option(t("compose.auto"),""));
       for(const v of spec.values) input.add(new Option(v,v));
     } else if(spec.type==="bool") {
       row.className="switch";
       input.type="checkbox";
+      input.role="switch";
       input.checked=Boolean(value);
     } else if(spec.type==="string") {
       input.type="text";
@@ -3202,22 +3313,34 @@ function audioTaskFields(info) {
       input.placeholder=t("compose.auto");
     }
     if(spec.type!=="bool") input.value=value??"";
+    input.dataset.first=spec.type==="bool"?(spec.default?"1":""):spec.default??"";
+    if(!inForm) row.className+=" set-row";
     row.append(title,input);
-    box.append(row);
+    (inForm?box:$("options-"+group).querySelector(".set-group")).append(row);
   }
   box.hidden=!box.childElementCount;
 }
-
-function audioTaskOptions() {
-  const options={};
-  for(const field of $("audio-task-fields").querySelectorAll("[data-option]")) {
-    const {option,kind}=field.dataset;
-    if(kind==="bool") options[option]=field.checked;
-    else if(field.value!=="") options[option]=["int","float"].includes(kind)?Number(field.value):field.value;
-  }
-  return options;
+function audioFields() { return [...$("form").querySelectorAll("[data-option]")]; }
+function clearAudioRows() {
+  for(const field of audioFields()) field.closest("label").remove();
+  delete $("audio-task-fields").dataset.signature;
 }
 
+function audioTaskOptions() {
+  const chosen={};
+  for(const field of audioFields()) {
+    const {option,kind}=field.dataset;
+    if(kind==="bool") chosen[option]=field.checked;
+    else if(field.value!=="") chosen[option]=["int","float"].includes(kind)?Number(field.value):field.value;
+  }
+  return chosen;
+}
+
+/** What the loaded model asks of the form's words. The page may know the model before the words are there. */
+function wordsFor(info) {
+  songWords?.model({music:(info.audio_kind||"music")==="music",sings:info.model!=="audiocpp"||Boolean(info.supports_lyrics),name:info.model,
+    loaded:(info.readiness??"ready")==="ready"});
+}
 function showModelReadiness(info) {
   // Never reuse a source from a different model after a service restart.
   if(lastInfo?.model!==info.model) reference=null;
@@ -3232,8 +3355,8 @@ function showModelReadiness(info) {
   showReference();
   showRunningModel(info);
   const kind=info.audio_kind||"music";
-  $("engine-source").textContent=info.model==="audiocpp"?"audio.cpp":"ACE Music";
   $("form").dataset.task=kind;
+  wordsFor(info);
   $("flash-edition").hidden=Boolean(previewTask) || info.model!=="flash";
   if(!previewTask || previewTask===kind) {
     if(previewTask) showTask(kind);
@@ -3278,9 +3401,6 @@ function showModelReadiness(info) {
   $("model-chip").querySelector("summary").title=t("model."+readiness);
   $("model-controls").hidden=!info.can_initialize;
   if(info.sampling_defaults && !samplingDefaults) { samplingDefaults=info.sampling_defaults; fillSampling(samplingDefaults); }
-  const guidance=document.querySelector('input[name="cfg_scale"]');
-  guidance.disabled=info.audio_backend==="pytorch";
-  guidance.closest("label").hidden=guidance.disabled;
   document.querySelectorAll(".hissyfilter").forEach((row)=>{
     row.hidden=!info.hissyfilter;
     row.querySelector("input").disabled=row.hidden;
@@ -3359,9 +3479,10 @@ async function connectToModel() {
 // tokens from the recording, so there is nothing to choose.
 function showOutput() {
   const fields=$("form").elements;
-  fields.think.disabled=$("think-choice").hidden=lastInfo?.model!=="ace-step-1.5" || Boolean(reference);
-  fields.streaming.disabled=!supportsStreaming(lastInfo) || fields.output.value==="score" ||
+  fields.think.disabled=$("think-choice").hidden=!options.think || Boolean(reference);
+  fields.streaming.disabled=!options.streaming || fields.output.value==="score" ||
     (!fields.think.disabled && !fields.think.checked);
+  showOptions();
 }
 $("form").querySelectorAll("input[name=output],input[name=think]").forEach((input)=>{ input.onchange=showOutput; });
 function showInstrumental() {
@@ -3378,6 +3499,97 @@ function showInstrumental() {
 }
 $("instrumental").onchange=showInstrumental;
 showInstrumental();
+
+// The generation settings, in a window like the settings of the program: groups on the left, a row for
+// each choice. With few choices the groups stand below each other. A plan that was asked for is a card
+// in the form, and the values that are part of it stand there.
+const optionTabs=[...$("options").querySelectorAll("[data-options]")];
+const planRows=["duration","bpm","keyscale","timesignature","language"].map((name)=>{
+  const row=$("options").querySelector(`[data-has=${name}]`), home=document.createComment(name);
+  row.before(home);
+  return {row,home};
+});
+const FEW_OPTIONS=8;
+function showOptions() {
+  planOpen||=Boolean($("plan-caption").value);
+  const inForm=planOpen&&Boolean(options.plan);
+  $("plan").hidden=!inForm;
+  for(const {row,home} of planRows) {
+    if(inForm) { if(row.parentNode!==$("plan-values")) $("plan-values").append(row); }
+    else if(home.nextSibling!==row) home.after(row);
+  }
+  $("output-choice").hidden=!options.output||Boolean(reference);
+  $("plan-row").hidden=!options.plan||Boolean(reference);
+  $("plan-note").textContent=t(inForm?"plan.placed":"plan.hint");
+  $("plan-preview").textContent=t(inForm?"plan.again":"plan.preview");
+  const rows=optionRows();
+  $("options-open").hidden=!rows.length;
+  $("options").dataset.few=rows.length>FEW_OPTIONS?"":"few";
+  for(const tab of optionTabs) tab.hidden=!rows.some((row)=>row.closest(".settings-pane").id==="options-"+tab.dataset.options);
+  const open=optionTabs.find((tab)=>!tab.hidden&&tab.getAttribute("aria-selected")==="true")||optionTabs.find((tab)=>!tab.hidden);
+  if(open) showOptionPane(open.dataset.options);
+  const set=changedOptions(rows);
+  $("options-set").textContent=set.join(" · ")||t("compose.auto");
+  $("options-set").classList.toggle("changed",Boolean(set.length));
+  $("options-reset").disabled=!set.length;
+}
+/** The choices the model has, except those that stand in the form now. */
+function optionRows() {
+  return [...$("options").querySelectorAll("[data-has],label:has([data-option])")].filter((row)=>!row.hidden);
+}
+function showOptionPane(name) {
+  const few=$("options").dataset.few==="few";
+  for(const tab of optionTabs) {
+    const on=tab.dataset.options===name;
+    tab.setAttribute("aria-selected",String(on));
+    tab.tabIndex=on?0:-1;
+    $("options-"+tab.dataset.options).hidden=few?tab.hidden:!on;
+  }
+}
+const optionFields=(row)=>[...row.querySelectorAll("input,select")];
+/** What a field holds before anybody changes it. */
+function firstValue(field) {
+  const {first}=field.dataset, [,stage,name]=/^sampling\.(\w+)\.(\w+)$/.exec(field.name)||[];
+  if(first!==undefined) return first;
+  if(stage) return samplingDefaults?.[stage]?.[name]??field.value;
+  if(field.name==="streaming") return options.streaming?.on;
+  if(field.type==="checkbox") return field.defaultChecked;
+  return field.options?field.options[0].value:field.defaultValue;
+}
+// The choices that differ from what the model starts with, in words: the usual ones by their value,
+// the others by the name of their group.
+const OPTION_WORDS={
+  duration:(value)=>clock(Number(value)), bpm:(value)=>value+" BPM", seed:(value)=>"Seed "+value,
+  keyscale:String, timesignature:String, language:String,
+};
+function changedOptions(rows) {
+  const set=new Set();
+  for(const row of rows) {
+    const [field]=optionFields(row).filter((one)=>!one.disabled&&changed(one,firstValue(one))), {has}=row.dataset;
+    if(!field||has==="duration"&&Number(field.value)<0) continue;
+    const name=(row.querySelector("[data-i18n],bdi")||row.querySelector("span")).textContent;
+    if(field.type==="radio") set.add(field.nextElementSibling.textContent);
+    else if(field.type==="checkbox") set.add(field.checked?name:t("options.off",{name}));
+    else if(OPTION_WORDS[has]) set.add(OPTION_WORDS[has](field.value.trim()));
+    else set.add(row.closest(".settings-pane").querySelector("h3").textContent);
+  }
+  return [...set];
+}
+$("options-reset").onclick=()=>{
+  for(const field of optionRows().flatMap(optionFields)) {
+    const first=firstValue(field);
+    if(field.type==="radio") field.checked=field.defaultChecked;
+    else if(field.type==="checkbox") field.checked=Boolean(first);
+    else field.value=first??"";
+  }
+  showOutput();
+};
+$("options-open").onclick=()=>$("options").showModal();
+$("options-close").onclick=()=>$("options").close();
+$("options").onclick=(event)=>{ if(event.target===event.currentTarget) event.currentTarget.close(); };
+// Enter ends the entry here; a song is begun with Generate.
+$("options").onkeydown=(event)=>{ if(event.key==="Enter"&&event.target.matches("input")) { event.preventDefault(); event.currentTarget.close(); } };
+for(const kind of ["input","change"]) $("form").addEventListener(kind,()=>showOptions());
 
 // The song column can take the whole window and go back.
 function showSongFull(full) {
@@ -3454,8 +3666,12 @@ function renderText() {
   showServiceLog();
   if(mode==="live") { loadHistory(); refreshQueue(); }
   assistants?.show();
+  localAi?.words();
+  songWords?.words();
+  showOptions();
+  showSources();
 }
-$("language").onchange=()=>{ setLanguage($("language").value); renderText(); };
+$("language").onchange=()=>{ setLanguage($("language").value); renderText(); pets?.show(); };
 // --- Bulk selection: checkboxes, Shift+click ranges and batch actions on the library list ---
 const rendered=new Map();          // id -> song item of every row currently listed
 const selection=new Map();         // id -> song item chosen by the user
@@ -3597,7 +3813,7 @@ async function spinWorkspace() {
 }
 spin=new Spin({
   api:async(path,data)=>(await api(path,data)).json(),
-  problem:showProblem,
+  problem,
   ready:spinReady,
   paid:()=>lastInfo?.model==="acemusic-api",   // each song costs the listener money
   scores:()=>scoreCovers(),
@@ -3608,7 +3824,7 @@ spin=new Spin({
   playing:()=>player.requested,
   spectrum:()=>player.spectrum(),
   film:()=>import("/spin-film.js"),   // the shaders load with the first clip that is saved
-  video:(song,choice,after)=>openVisuals(song,choice,after),
+  video:(song,choice,after)=>openFilm(song,choice,after),
   view:(stream)=>new SpinView(stream),
   toggle:()=>player.toggle().catch((e)=>error(e.message)),
   seek:(part)=>{ const bar=$("seek"); bar.value=part*bar.max; bar.oninput({target:bar}); },
@@ -3644,8 +3860,9 @@ try {
     if(["warming","profiling"].includes(info.readiness)) void waitForModel();
     const session=new URLSearchParams(window.location.search).get("session");
     if(session && /^[0-9a-f]{32}$/.test(session)) {
-      const version=await (await api(`/api/sessions/${session}`)).json();
-      openVersion(version);
+      // The address keeps the song last shown, which may have been deleted since.
+      try { openVersion(await (await api(`/api/sessions/${session}`)).json()); }
+      catch(e) { if(e.status!==404) throw e; displayVersion(null); songGone(session); }
     }
   } else {
     // Retire the original local preview address without touching its sessions.
@@ -3706,7 +3923,7 @@ $("score-fullscreen").onclick=event=>{
   setScoreExpanded(!$("score-panel").classList.contains("expanded"));
 };
 // Leaving native full screen (Esc) also restores the panel.
-// A song saved from the Studio joins the library list.
+// A song saved from the editor joins the library list.
 document.addEventListener("library-changed",()=>{ void loadLibrary(); });
 document.addEventListener("fullscreenchange",()=>{
   if (!document.fullscreenElement && $("score-panel").classList.contains("expanded")) setScoreExpanded(false);
@@ -3760,7 +3977,7 @@ async function showSongScore() {
   if(!active) return;
   const id=active.id;
   $("song-score").disabled=true;
-  error(t("cover.transcribing"));
+  notice(t("cover.transcribing"));
   try {
     const result=await songScore(id,showSongScore);
     if(!result||active?.id!==id) return;
@@ -3768,24 +3985,218 @@ async function showSongScore() {
     rawABC=abc;
     if(result.source!=="song") scoreTranscribed=true;
     score.update(abc,true,false);
-    $("score-panel").open=true;
-    $("score-panel").scrollIntoView({behavior:motion.checked?"instant":"smooth",block:"start"});
-    const message=t(result.source==="song"?"cover.own":"cover.ready",{took:result.transcribe_seconds});
-    $("score-note").textContent=message;
-    error(message);
+    error("");
+    await coverSong();
   } catch(e) { error(e.message); }
   finally { showScoreActions(); }
 }
+async function coverSong() {
+  await setReference({id:active.id,title:active.song.title});
+  if(reference) writeNext();
+}
 $("song-score").onclick=()=>{
   if(!wholeSongModel()) return showSongScore();
+  if(active) coverSong();
+};
+// Bring Create into view with its description ready to be written.
+function writeNext() {
+  const field=songWords.simple?$("idea"):$("form").elements.caption;
+  $("sources").scrollIntoView({block:"nearest"});
+  field.focus();
+  field.select();
+}
+// "Remix" on the current song: its score becomes the reference, and the new style is written next.
+$("song-remix").onclick=async()=>{
   if(!active) return;
-  setReference({id:active.id,title:active.song.title});
-  $("reference").scrollIntoView({block:"nearest"});
+  await setReference({id:active.id,title:active.song.title});
+  if(!reference?.abc) return;
+  $("reference-exact").checked=true;
+  writeNext();
+};
+for(const [id,kind] of [["song-singer","voice"],["song-style","style"]]) $(id).onclick=()=>{
+  if(!active) return;
+  // A singer cannot follow a given score.
+  if(kind==="voice"&&reference) dropSource("cover");
+  takeSong(kind,{id:active.id,title:active.song?.title});
+  writeNext();
 };
 
-// The reference slot in Create: drop a library song on it.
+// The songs a new one is made with: `reference` is covered, a clip of `singer` sings it and one of
+// `style` gives its style. A chosen song is a card; what can still be chosen stands in the bar.
+function sourceOf(kind) { return kind==="cover"?reference:sourceClips[kind]; }
+// Clips are Flash's. A cover sings a given score, which the clip of a voice cannot come before.
+function sourceUsable(kind) { return kind==="cover"?coverable():!wholeSongModel()&&!(kind==="voice"&&reference); }
+function sourceNote(text) { $("source-note").textContent=text; }
+function showSources() {
+  for(const card of $("sources").querySelectorAll(".source")) {
+    const {kind}=card.dataset, song=sourceOf(kind), entry=$("source-bar").querySelector(`[data-kind=${kind}]`);
+    const usable=kind==="cover"?coverable():!wholeSongModel();
+    card.hidden=!song||!usable;
+    entry.hidden=Boolean(song)||!usable||(kind==="style"&&songWords?.simple);
+    entry.firstElementChild.ariaDisabled=String(!sourceUsable(kind));
+    if(!card.hidden) showSourceCard(card,kind,song);
+  }
+  $("source-bar").hidden=[...$("source-bar").children].every((entry)=>entry.hidden);
+}
+function showSourceCard(card,kind,song) {
+  const cover=card.querySelector("img"), use=card.querySelector("select"), {length=song.seconds,uploaded}=song.card||{};
+  const waiting=kind==="cover"&&!song.abc&&!song.direct&&!song.styleOnly;
+  cover.hidden=!song.card?.cover;
+  if(song.card?.cover) cover.src=song.card.cover;
+  cover.onerror=()=>{ cover.hidden=true; };
+  card.querySelector("b").textContent=song.title||song.id?.slice(0,8)||"";
+  card.querySelector("small").textContent=waiting ? t("cover.transcribing") :
+    kind==="cover"&&song.styleOnly ? [t("cover.strength.style.short"),length&&clock(length)].filter(Boolean).join(" · ") :
+    [song.id&&t(uploaded?"library.uploaded":"history.title"),length&&clock(length)].filter(Boolean).join(" · ");
+  use.value=kind;
+  use.title=t(`source.${kind}.about`);
+  for(const option of use.options) {
+    // A score alone can only be covered, and a place that is taken is freed first.
+    const to=option.value, usable=to==="cover"?coverable():!wholeSongModel()&&!(to==="voice"&&reference&&kind!=="cover");
+    option.disabled=to!==kind&&(!song.id||!usable||Boolean(sourceOf(to)));
+  }
+  use.disabled=[...use.options].every((option)=>option.disabled||option.value===kind);
+  describeSource(song);
+}
+// The cover and the length of a song that is known by its ID.
+async function describeSource(song) {
+  if(!song.id||song.card) return;
+  song.card={};
+  try {
+    const {sessions}=await (await api(`/api/sessions?q=${song.id}&source=1`)).json(), row=sessions.find(({id})=>id===song.id);
+    if(!row) return;
+    song.title||=row.title;
+    song.card={cover:row.cover,length:row.seconds,uploaded:Boolean(row.source?.upload)};
+    showSources();
+  } catch { /* its title is enough */ }
+}
+function takeSong(kind,song) {
+  sourceNote("");
+  if(kind==="cover") return setReference(song);
+  sourceClips[kind]=song;
+  if(kind==="voice") clearClipWords();
+  showSources();
+}
+function dropSource(kind) {
+  sourceNote("");
+  if(kind==="cover") { reference=null; showReference(); return; }
+  sourceClips[kind]=null;
+  if(kind==="voice") clearClipWords();
+  showSources();
+}
+// The same song for another use.
+async function moveSource(kind,to) {
+  const {id,title,card}=sourceOf(kind), song={id,title,card};
+  dropSource(kind);
+  await takeSong(to,song);
+  // A song that could not be covered stays what it was.
+  if(to==="cover"&&!reference) { sourceClips[kind]=song; showSources(); }
+}
+function clearClipWords() {
+  $("clip-words-row").hidden=true;
+  $("clip-words").value="";
+}
+function chooseClips(options) {
+  for(const kind of ["voice","style"]) sourceClips[kind]=options[kind]?{id:options[kind]}:null;
+  $("clip-style-slot").checked=options.style_slot??true;
+  $("clip-style-turn").checked=options.style_turn??false;
+  clearClipWords();
+  sourceNote("");
+  // The song that is covered stays, and a singer cannot come with it.
+  if(sourceClips.voice&&!sourceUsable("voice")) { sourceClips.voice=null; if(reference) sourceNote(t("clips.no_singer")); }
+  showSources();
+}
+for(const card of $("sources").querySelectorAll(".source")) {
+  const {kind}=card.dataset;
+  card.querySelector("select").onchange=(event)=>moveSource(kind,event.target.value);
+  card.querySelector(".source-clear").onclick=()=>dropSource(kind);
+}
+for(const entry of $("source-bar").children) {
+  const {kind}=entry.dataset;
+  entry.querySelector("summary").onclick=(event)=>{
+    if(sourceUsable(kind)) return;
+    event.preventDefault();
+    sourceNote(t("clips.no_singer"));
+  };
+  entry.querySelector("[data-source=library]").onclick=()=>pickSong(kind);
+  entry.querySelector("[data-source=upload]").onclick=()=>chooseFile(kind);
+}
+// The request's fields for the chosen clips, or null when one could not be prepared.
+async function clipOptions() {
+  if(preparingClips) return null;
+  const options={}, voice=reference?"":sourceClips.voice?.id, style=sourceClips.style?.id;
+  if(wholeSongModel()||(!voice&&!style)) return options;
+  if(!formReady()) return null;
+  const slot=$("clip-style-slot").checked, turn=$("clip-style-turn").checked;
+  if(style&&!slot&&!turn) { sourceNote(t("clips.way")); return null; }
+  preparingClips=true;
+  showGenerate();
+  try {
+    if(voice) { await prepareClip(voice,"voice"); options.voice=voice; }
+    if(style) { await prepareClip(style,"style"); Object.assign(options,{style,style_slot:slot,style_turn:turn}); }
+    sourceNote("");
+    return options;
+  } catch(e) {
+    // Without a lyrics recognizer the words of the clip have to be typed.
+    if(/^Give the words sung/.test(e.message)) {
+      $("clip-words-row").hidden=false;
+      $("clip-words").focus();
+    }
+    sourceNote(serverText(e.message));
+    return null;
+  } finally {
+    preparingClips=false;
+    showGenerate();
+  }
+}
+async function prepareClip(id,kind) {
+  const path=`/api/sessions/${id}`, words=kind==="voice"?$("clip-words").value.trim():"";
+  if(!words&&(await (await api(`${path}/reference`)).json())[kind]) return;
+  if(kind==="voice") await prepareVocal(path,!words);
+  sourceNote(t(`clips.preparing_${kind}`));
+  await api(`${path}/reference`,{kind,...(words?{lyrics:words}:{})});
+}
+async function prepareVocal(path,words) {
+  const read=async()=>(await api(`${path}/stems`)).json();
+  const wait=async(running)=>{
+    let state=await read();
+    for(;running(state);state=await read()) await new Promise((done)=>setTimeout(done,1000));
+    return state;
+  };
+  const vocal=(state)=>(state.stems||[]).find((stem)=>!stem.derived&&/^(vocal|singing|lead)/.test(stem.name));
+  const model=(list,usual)=>{
+    const usable=Object.keys(list||{}).filter((id)=>list[id].available);
+    return usable.includes(usual)?usual:usable[0];
+  };
+  let state=await read();
+  if(state.status==="running"||!vocal(state)) {
+    sourceNote(t("clips.separating"));
+    if(state.status!=="running") {
+      const separator=model(state.models,"htdemucs");
+      if(!separator) throw new Error(t("clips.no_separator"));
+      await api(`${path}/stems`,{model:separator});
+    }
+    state=await wait((now)=>now.status==="running");
+    const failed=state.last_attempt||(state.status!=="complete"&&state);
+    if(failed) throw new Error(failed.error||t("clips.no_vocal"));
+  }
+  const track=vocal(state), recognizer=model(state.tools?.asr,"qwen3-asr");
+  if(!track) throw new Error(t("clips.no_vocal"));
+  // Without a recognizer the service names the passage whose words it needs.
+  if(!words||track.lyrics||!recognizer) return;
+  sourceNote(t("clips.reading"));
+  await api(`${path}/stems/${track.name}/lyrics`,{model:recognizer});
+  state=await wait((now)=>now.job?.status==="running");
+  if(state.job?.status!=="complete") throw new Error(state.job?.error||t("clips.no_vocal"));
+}
+function showSpeed() {
+  const bpm=scoreTempo(reference?.abc||""), speed=Number($("reference-speed").value);
+  $("reference-speed-row").hidden=!bpm;
+  $("reference-speed-text").textContent=`${speed}% · ${speed===100?"":`${Math.round(bpm)} → `}${Math.round(bpm*speed/100)} BPM`;
+}
+$("reference-speed").oninput=showSpeed;
+// The song that is covered, and what of the form depends on it.
 function showReference() {
-  const slot=$("reference");
   const plan=$("form").elements.yue2_cot;
   const group=$("yue2-plan");
   const cover=lastInfo?.model==="yue2" && Boolean(reference);
@@ -3797,19 +4208,21 @@ function showReference() {
     plan.value=group.dataset.original;
   }
   $("yue2-direct").disabled=cover;
-  slot.dataset.filled=String(Boolean(reference));
   showOutput();
-  $("reference-clear").hidden=!reference;
-  // Touch browsers have no drag & drop: the button is the only way in there.
-  $("reference-upload").hidden=Boolean(reference);
-  $("output-choice").hidden=wholeSongModel()||Boolean(reference);
   // Only a cover that follows a score can move it to another voice's register.
   $("reference-voice-row").hidden=!reference?.abc||Boolean(reference?.styleOnly);
-  if(!reference) $("reference-voice").value="0";
+  $("reference-remix").hidden=!reference?.abc||!flashModel()||Boolean(reference?.styleOnly);
+  if(!reference) {
+    $("reference-voice").value="0";
+    $("reference-speed").value="100";
+    $("reference-chords").value="1";
+    $("reference-exact").checked=false;
+  }
+  if(typeof showSpeed==="function") showSpeed();
   $("cover-strength").hidden=!reference?.id||Boolean(reference.direct);
   if(!reference?.id||reference.direct) {
     $("strength-help").hidden=true;
-    $("strength-info").setAttribute?.("aria-expanded","false");
+    $("strength-info")?.setAttribute?.("aria-expanded","false");
   } else if(Number.isInteger(reference.strength)&&reference.strength>=0&&reference.strength<=2) {
     const range=$("strength-range");
     if(range&&String(range.value)!==String(reference.strength)) {
@@ -3817,15 +4230,14 @@ function showReference() {
       if(typeof showStrength==="function") showStrength();
     }
   }
-  if(reference) $("reference-name").textContent=reference.title;
-  else applyStatic(slot);
+  if(reference && $("reference-name")) $("reference-name").textContent=reference.title;
   // A score can be pasted for the models that cover a score; 1.5 covers the audio itself.
   $("reference-paste").hidden=!scoreCovers();
   // A score-based reference stays with the page: a reload keeps it without transcribing or
   // pasting it again. Style-only references have no score to keep.
   if(reference?.abc&&!reference.direct) {
     const saved={model:lastInfo?.model||"flash",id:reference.id??null,
-      title:reference.title,abc:reference.abc,seconds:reference.seconds};
+      title:reference.title,abc:reference.abc,seconds:reference.seconds,lyrics:reference.lyrics};
     if(reference.id&&Number.isInteger(reference.strength)&&reference.strength>=0&&reference.strength<=2) {
       saved.strength=reference.strength;
     }
@@ -3833,12 +4245,16 @@ function showReference() {
   } else if(!reference||reference.styleOnly) {
     try { localStorage.removeItem("reference"); } catch { /* storage can be unavailable */ }
   }
+  if(reference&&!wholeSongModel()) sourceClips.voice=null;
+  showSources();
   const note=$("reference-note");
-  if(!reference) note.textContent="";
-  else if(reference.direct) note.textContent=t("reference.audio");
-  else if(reference.styleOnly) note.textContent=t("reference.style",{seconds:Math.round(reference.seconds||0)});
-  else if(reference.abc) note.textContent=t("reference.ready",{seconds:Math.round(reference.seconds)});
-  else note.textContent=t("cover.transcribing");
+  if(note) {
+    if(!reference) note.textContent="";
+    else if(reference.direct) note.textContent=t("reference.audio");
+    else if(reference.styleOnly) note.textContent=t("reference.style",{seconds:Math.round(reference.seconds||0)});
+    else if(reference.abc) note.textContent=t("reference.ready",{seconds:Math.round(reference.seconds)});
+    else note.textContent=t("cover.transcribing");
+  }
   showGenerate();
 }
 // Whether this model makes a cover from a score (Flash, YuE2 and the online V1.1) rather than from audio.
@@ -3850,13 +4266,16 @@ function scoreCovers(info=lastInfo) {
 function coverable(info=lastInfo) { return info?.model==="ace-step-1.5"||scoreCovers(info); }
 // Spin asks for one song after another in words, which Flash and the online models follow.
 function spinReady() { return modelReady&&(!wholeSongModel()||onlineModel()); }
+function flashModel() {
+  return (lastInfo?.model||"flash")==="flash";
+}
 // The reference kept from the last visit, if it was chosen for this model.
 function savedReference(model,info={model}) {
   if(!scoreCovers(info)) return null;
   try {
     const saved=JSON.parse(stored("reference")||"null");
     if(saved?.model===(model||"flash")&&saved.abc&&Number.isFinite(saved.seconds)) {
-      const item={id:saved.id,title:saved.title,abc:saved.abc,seconds:saved.seconds,direct:false};
+      const item={id:saved.id,title:saved.title,abc:saved.abc,seconds:saved.seconds,lyrics:saved.lyrics,direct:false};
       if(saved.id&&Number.isInteger(saved.strength)&&saved.strength>=0&&saved.strength<=2) {
         item.strength=saved.strength;
       }
@@ -3901,12 +4320,12 @@ async function bringReferenceInputs(selected, includeCaption=false) {
   const needLyrics=Boolean(lyrics)&&!lyrics.disabled&&!lyrics.value.trim();
   const needCaption=Boolean(caption)&&includeCaption&&!caption.value.trim();
   const needSeconds=includeCaption&&!(selected.seconds>0);
-  if(!needLyrics&&!needCaption&&!needSeconds) return;
   const details=await api(`/api/sessions/${selected.id}`).then((response)=>response.json()).catch(()=>null);
-  if(reference!==selected||!details?.options) return;
+  if(reference!==selected||!details?.options) return details;
   if(needLyrics&&!lyrics.disabled&&!lyrics.value.trim()&&details.options.lyrics) lyrics.value=details.options.lyrics;
   if(needCaption&&!caption.value.trim()&&details.options.caption) caption.value=details.options.caption;
   if(needSeconds&&!(selected.seconds>0)&&Number(details.options.duration)>0) selected.seconds=Number(details.options.duration);
+  return details;
 }
 async function setReference(song, requestedStrength=null) {
   if(!coverable()) return;
@@ -3926,16 +4345,20 @@ async function setReference(song, requestedStrength=null) {
   showReference();
   try {
     if(selected.direct) {
-      await bringReferenceInputs(selected,false);
+      const details=await bringReferenceInputs(selected,false);
       if(reference!==selected) return;
+      selected.lyrics=details?.options?.lyrics||"";
+      songWords?.covered(selected.lyrics);
       showReference();
       return;
     }
     const strength=STRENGTHS[strengthIndex];
     if(strength==="style") {
       selected.styleOnly=true;
-      await bringReferenceInputs(selected,true);
+      const details=await bringReferenceInputs(selected,true);
       if(reference!==selected) return;
+      selected.lyrics=details?.options?.lyrics||"";
+      songWords?.covered(selected.lyrics);
       showReference();
       return;
     }
@@ -3948,13 +4371,16 @@ async function setReference(song, requestedStrength=null) {
     if(!result) { restorePrevious(); return; }
     selected.abc=typeof cleanABC==="function"?cleanABC(result.abc):String(result.abc||"").replace(/\s*<\/abc>\s*$/,"").trim();
     selected.seconds=result.seconds;
-    await bringReferenceInputs(selected,false);
+    const details=await bringReferenceInputs(selected,false);
     if(reference!==selected) return;
+    selected.lyrics=details?.options?.lyrics||"";
+    songWords?.covered(selected.lyrics);
     showReference();
   } catch(e) {
     if(reference!==selected) return;
     restorePrevious();
-    $("reference-note").textContent=serverText(e.message);
+    if($("reference-note")) $("reference-note").textContent=serverText(e.message);
+    sourceNote(serverText(e.message));
   }
 }
 const strengthChanged=()=>{ if(reference?.id) setReference({id:reference.id,title:reference.title,seconds:reference.seconds||0}); };
@@ -3969,8 +4395,8 @@ $("strength-info").onclick=()=>{
   $("strength-info").setAttribute("aria-expanded",String(next));
 };
 showStrength();
-// Choose the song to cover from the library.
-let pickTimer;
+// Choose a song of the library for one of the uses.
+let pickTimer, pickFor="cover";
 async function listSongs() {
   const params=new URLSearchParams({q:$("song-picker-query").value.trim(),offset:0,sort:"newest",kind:"music"});
   try {
@@ -3981,63 +4407,88 @@ async function listSongs() {
       button.type="button"; cover.src=song.cover; cover.alt=""; cover.loading="lazy";
       name.textContent=song.title; name.dir="auto"; note.textContent=song.caption||""; note.dir="auto";
       button.append(cover,name,note);
-      button.onclick=()=>{ $("song-picker").close(); setReference({id:song.id,title:song.title,seconds:song.seconds||0}); };
+      button.onclick=()=>{ $("song-picker").close(); takeSong(pickFor,{id:song.id,title:song.title,seconds:song.seconds||0}); };
       item.append(button);
       return item;
     }));
     if(!songs.length) { const none=document.createElement("li"); none.textContent=t("history.empty"); $("song-picker-list").append(none); }
   } catch(e) { $("song-picker").close(); error(e.message); }
 }
-$("reference-library").onclick=()=>{ $("song-picker-query").value=""; $("song-picker-list").replaceChildren(); $("song-picker").showModal(); listSongs(); };
+function pickSong(kind) {
+  pickFor=kind;
+  $("song-picker-query").value="";
+  $("song-picker-list").replaceChildren();
+  $("song-picker").showModal();
+  listSongs();
+}
 $("song-picker-query").oninput=()=>{ clearTimeout(pickTimer); pickTimer=setTimeout(listSongs,200); };
 $("song-picker-close").onclick=()=>$("song-picker").close();
 $("song-picker").onclick=(event)=>{ if(event.target===$("song-picker")) $("song-picker").close(); };
-$("reference-clear").onclick=()=>{ reference=null; showReference(); };
 // Choose a file instead of dragging one in: iOS Safari and other touch browsers have no drag & drop.
-$("reference-upload").onclick=()=>$("reference-file").click();
-$("reference-file").onchange=(e)=>{
+function chooseFile(kind) {
+  $("source-file").dataset.kind=kind;
+  $("source-file").click();
+}
+$("source-file").onchange=(e)=>{
   const file=e.target.files[0];
   e.target.value="";
-  if(file) return uploadReference(file);
+  if(file) return uploadSource($("source-file").dataset.kind,file);
 };
-async function uploadReference(file) {
-  if($("reference-upload").disabled) return;
-  $("reference-upload").disabled=true;
-  $("reference-note").textContent=t("library.uploading",{name:file.name});
-  try {
-    const response=await fetch("/api/library/upload",{method:"POST",body:file,headers:{
-      "Content-Type":file.type||"application/octet-stream","X-Filename":encodeURIComponent(file.name),
-      "X-Workspace":encodeURIComponent(ownWorkspace()||"default")}});
-    if(!response.ok) throw new Error((await response.json().catch(()=>({}))).error||t("error.request",{status:response.status}));
-    const version=await response.json();
-    loadHistory();
-    await setReference({id:version.id,title:version.song?.title||file.name});
-  } catch(err) { $("reference-note").textContent=serverText(err.message); }
-  finally { $("reference-upload").disabled=false; }
+const isAudio=(file)=>file.type.startsWith("audio/")||/\.(mp3|wav|flac|m4a|ogg|opus|aac)$/i.test(file.name);
+// Add an audio file to the library; the new song comes back.
+async function uploadAudio(file) {
+  const response=await fetch("/api/library/upload",{method:"POST",body:file,headers:{
+    "Content-Type":file.type||"application/octet-stream","X-Filename":encodeURIComponent(file.name),
+    "X-Workspace":encodeURIComponent(ownWorkspace()||"default")}});
+  if(!response.ok) throw new Error((await response.json().catch(()=>({}))).error||t("error.request",{status:response.status}));
+  return response.json();
 }
-$("reference").addEventListener("dragover",(e)=>{
-  const {types}=e.dataTransfer;
-  if(!types.includes(SONG_TYPE)&&!types.includes("Files")) return;
+let uploadingSource=false;
+async function uploadSource(kind,file) {
+  if(uploadingSource) return;
+  uploadingSource=true;
+  sourceNote(t("library.uploading",{name:file.name}));
+  try {
+    const version=await uploadAudio(file);
+    loadHistory();
+    await takeSong(kind,{id:version.id,title:version.song?.title||file.name});
+  } catch(err) { sourceNote(serverText(err.message)); }
+  finally { uploadingSource=false; }
+}
+// A song dropped on a card or on an entry of the bar is taken for its use, and covered elsewhere.
+function dropPlace(event) {
+  const place=event.target.closest("[data-kind]"), kind=place?.dataset.kind;
+  if(place) return sourceUsable(kind)?{place,kind}:null;
+  return coverable()?{place:$("sources"),kind:"cover"}:null;
+}
+const leaveSources=()=>{ for(const place of [$("sources"),...$("sources").querySelectorAll("[data-over]")]) delete place.dataset.over; };
+$("sources").addEventListener("dragover",(e)=>{
+  const {types}=e.dataTransfer, to=dropPlace(e);
+  if(!to||(!types.includes(SONG_TYPE)&&!types.includes("Files"))) return;
   e.preventDefault();
-  $("reference").dataset.over="true";
+  if(to.place.dataset.over) return;
+  leaveSources();
+  to.place.dataset.over="true";
 });
-$("reference").addEventListener("dragleave",()=>{ delete $("reference").dataset.over; });
-$("reference").addEventListener("drop",async(e)=>{
-  delete $("reference").dataset.over;
-  const data=e.dataTransfer.getData(SONG_TYPE);
-  // A library drag can also carry its cover image. Claim only the files this slot takes:
-  // audio is uploaded, a score (.abc) is covered as written. Anything else, such as
-  // generation inputs, is left to the page's importer.
+$("sources").addEventListener("dragleave",leaveSources);
+$("sources").addEventListener("drop",async(e)=>{
+  const to=dropPlace(e), data=e.dataTransfer.getData(SONG_TYPE);
+  leaveSources();
+  if(!to) return;
+  // A library drag can also carry its cover image. Claim only the files taken here: audio is
+  // uploaded, a score (.abc) is covered as written. Anything else, such as generation inputs, is
+  // left to the page's importer.
   if(data) {
     e.preventDefault();
-    setReference(JSON.parse(data));
+    const {id,title}=JSON.parse(data);
+    takeSong(to.kind,{id,title});
     return;
   }
   const file=e.dataTransfer.files[0];
   if(!file) return;
-  if(file.type.startsWith("audio/")||/\.(mp3|wav|flac|m4a|ogg|opus|aac)$/i.test(file.name)) {
+  if(isAudio(file)) {
     e.preventDefault();
-    uploadReference(file);
+    uploadSource(to.kind,file);
     return;
   }
   if(!/\.abc$/i.test(file.name)||!scoreCovers()) return;
@@ -4045,7 +4496,7 @@ $("reference").addEventListener("drop",async(e)=>{
   try {
     if(file.size>2_000_000) throw new Error(t("score.too_large"));
     useScore(await file.text(),file.name.replace(/\.abc$/i,""));
-  } catch(err) { $("reference-note").textContent=serverText(err.message); }
+  } catch(err) { sourceNote(serverText(err.message)); }
 });
 
 // Upload a song into the library.
@@ -4057,11 +4508,7 @@ $("upload-file").onchange=async(e)=>{
   $("upload-song").disabled=true;
   $("history-status").textContent=t("library.uploading",{name:file.name});
   try {
-    const response=await fetch("/api/library/upload",{method:"POST",body:file,headers:{
-      "Content-Type":file.type||"application/octet-stream","X-Filename":encodeURIComponent(file.name),
-      "X-Workspace":encodeURIComponent(ownWorkspace()||"default")}});
-    if(!response.ok) throw new Error((await response.json().catch(()=>({}))).error||t("error.request",{status:response.status}));
-    const version=await response.json();
+    const version=await uploadAudio(file);
     $("history-status").textContent="";
     loadHistory();
     autoplay=false;
@@ -4314,7 +4761,7 @@ function runtimeFacts() {
   // The options the service runs with say what this start did, also when nothing was planned.
   const staged=runtimeConfig?.staged!=null ? runtimeConfig.staged==="true" : applied.staged;
   if (["yue2","ace-step-1.5","ace-step-1.0"].includes(info.model)) add("settings.generation",
-    supportsStreaming(info) ? [t("profile.whole"),t("compose.streaming")].join(" / ") : t("profile.whole"));
+    options.streaming ? [t("profile.whole"),t("compose.streaming")].join(" / ") : t("profile.whole"));
   else if (staged!=null) add("settings.generation",t(staged ? "settings.staged.short" : "settings.streamed.short"));
   if (LAUNCH_SWITCHES.some((key)=>key in applied)) {
     const on=LAUNCH_SWITCHES.filter((key)=>applied[key]===true).map((key)=>t(`settings.${key}.short`));
@@ -4450,6 +4897,25 @@ async function showPictureVersions() {
 setupReport();
 const assistants=new Assistants({api, open(){ $("settings-open").click(); showSettingsPane("assistants"); }});
 assistants.offer().catch(()=>{ /* an older service: nothing to offer */ });
+let projects;
+// The language model of this computer: it works in an open project, and writes for the song form.
+const localAi=new LocalAi({api,
+  settings(){ $("settings-open").click(); showSettingsPane("assistants"); },
+  place:()=>projects?.project ? projects.told() : {},
+  made:()=>loadHistory(),
+  async song(id){ try { if(projects?.project) await projects.close(); openVersion(await (await api(`/api/sessions/${id}`)).json()); } catch(e) { error(e.message); } },
+  project:id=>openProject(id)});
+songWords=new SongWords({
+  ask:async(path,data)=>(await api(path,data)).json(), helper:localAi,
+  changed(){ showSources(); showGenerate(); },
+  add() {
+    if(!DESKTOP_CLIENT) { $("settings-open").click(); showSettingsPane("assistants"); return; }
+    const {caption,lyrics,seed}=$("form").elements;
+    storeDraft(lastInfo?.audio_kind||"music",caption.value,lyrics.value,seed.value);
+    location.assign("/__desktop/setup?task=write");
+  }});
+if(lastInfo) wordsFor(lastInfo);
+setupPrompts(songWords);
 const providers=new Providers({ask:async(path,body)=>(await api(path,body)).json(), close(){ $("settings-dialog").close(); }});
 // The keys of online models are entered in Settings alone. Answers once Settings are closed.
 function openProviders(model) {
@@ -4459,7 +4925,7 @@ function openProviders(model) {
     showSettingsPane("providers");
   });
 }
-$("settings-dialog").addEventListener("close",()=>{ const {done}=providers; providers.leave(); done?.(); showStart(true); });
+$("settings-dialog").addEventListener("close",()=>{ const {done}=providers; providers.leave(); $("providers-local").hidden=true; done?.(); showStart(true); });
 const settingsTabs=[...document.querySelectorAll("[data-settings]")];
 function showSettingsPane(name) {
   for(const tab of settingsTabs) {
@@ -4469,26 +4935,35 @@ function showSettingsPane(name) {
     $("settings-"+tab.dataset.settings).hidden=!on;
     if(on) tab.scrollIntoView({block:"nearest",inline:"nearest"});
   }
-  document.querySelector(".settings-body").scrollTop=0;
+  $("settings-dialog").querySelector(".settings-body").scrollTop=0;
   // Only these two are saved with a restart; everything else applies at once.
   document.querySelector(".settings-foot").hidden=!["models","storage"].includes(name);
   if(["feedback","about"].includes(name)) showLogs();
-  if(name==="assistants") assistants.refresh().catch(failure=>error(failure.message));
+  if(name==="assistants") for(const one of [localAi,assistants]) one.refresh().catch(failure=>error(failure.message));
   if(name==="providers") providers.refresh();
 }
-for(const tab of settingsTabs) {
-  tab.onclick=()=>showSettingsPane(tab.dataset.settings);
-  tab.onkeydown=(event)=>{
-    const step={ArrowDown:1,ArrowUp:-1,ArrowRight:1,ArrowLeft:-1}[event.key];
-    if(!step) return;
-    event.preventDefault();
-    const next=settingsTabs[(settingsTabs.indexOf(tab)+step+settingsTabs.length)%settingsTabs.length];
-    showSettingsPane(next.dataset.settings); next.focus();
-  };
+stepThrough(settingsTabs,(tab)=>showSettingsPane(tab.dataset.settings));
+stepThrough(optionTabs,(tab)=>showOptionPane(tab.dataset.options));
+// The groups of a window: a click, or the arrow keys.
+function stepThrough(tabs,show) {
+  for(const tab of tabs) {
+    tab.onclick=()=>show(tab);
+    tab.onkeydown=(event)=>{
+      const step={ArrowDown:1,ArrowUp:-1,ArrowRight:1,ArrowLeft:-1}[event.key];
+      if(!step) return;
+      event.preventDefault();
+      const seen=tabs.filter((one)=>!one.hidden), next=seen[(seen.indexOf(tab)+step+seen.length)%seen.length];
+      show(next); next.focus();
+    };
+  }
 }
 showSettingsPane("general");
+const showDownloadSource=()=>api("/api/downloads").then((response)=>response.json()).then(({source})=>{ $("download-source").value=source; }).catch((failure)=>error(failure.message));
+$("download-source").onchange=(event)=>api("/api/downloads",{source:event.target.value}).catch((failure)=>{ error(failure.message); showDownloadSource(); });
 $("settings-open").onclick=()=>{
   $("settings-dialog").showModal();
+  pets?.show();
+  showDownloadSource();
   refreshRuntime();
   showAudioEngines(launchPlan).catch(failure=>error(failure.message));
   showPictureVersions().catch(failure=>error(failure.message));
@@ -4506,14 +4981,53 @@ if (new URLSearchParams(location.search).get("client")==="desktop") {
     location.assign("/__desktop/setup?"+new URLSearchParams(choice));
   };
   api("/api/desktop").then((response)=>response.json()).then((desktop)=>{
-    $("close-to-tray").checked=Boolean(desktop.close_to_tray);
+    $("minimized-look").value=desktop.minimized;
+    savedPet=desktop.pet;
+    pets?.set(savedPet);
     $("desktop-settings").hidden=false;
   }).catch(()=>{});
-  // Saved at once: it changes only what closing the window does, not the service.
-  $("close-to-tray").onchange=async(event)=>{
-    try { await api("/api/desktop",{close_to_tray:event.target.checked}); }
-    catch (failure) { event.target.checked=!event.target.checked; error(failure.message); }
-  };
+  $("minimized-look").onchange=(event)=>api("/api/desktop",{minimized:event.target.value}).catch((failure)=>error(failure.message));
+  // The client asks first when a song is being made, then ends the service, the models and itself.
+  $("quit-all").onclick=()=>location.assign("/__desktop/quit");
+  // "Settings…" in the client's menus.
+  window.addEventListener("desktop-settings",()=>{ if(!$("settings-dialog").open) $("settings-open").click(); });
+  $("bar-mini").hidden=false;
+  $("bar-mini").onclick=()=>location.assign("/__desktop/mini?look=player");
+  import("/desktop-mini.js").then(({startMini,beat,startPet,rhythmOf})=>{
+    pets=startPet({$,t,locale:()=>document.documentElement.lang||undefined,styles:()=>Promise.all(["/pets.css","/pet-card.css"].map((path)=>api(path).then((response)=>response.text()))).then((parts)=>parts.join("\n")),still:()=>motion.checked,
+      songs:async()=>{
+        const songs=[];
+        for(let more=true; more&&songs.length<200;) {
+          const page=await (await api(`/api/sessions?kind=music&offset=${songs.length}`)).json();
+          songs.push(...page.sessions);
+          more=page.more&&page.sessions.length>0;
+        }
+        return songs;
+      },
+      save:(pet)=>api("/api/desktop",{pet}).then((response)=>response.json()).then((desktop)=>desktop.pet).catch((failure)=>{ error(failure.message); throw failure; })});
+    pets.set(savedPet);
+    mini=startMini({
+      ask:(address)=>location.assign(address), listen:rhythmOf,
+      read:()=>{
+        const [,position,frontier]=audioView, {current,total}=active?.progress||{};
+        return {
+          song:active?.id, title:$("bar-title").textContent, cover:$("bar-cover-play").hidden?"":$("bar-cover").getAttribute("src"),
+          playing:player.requested, state:$("audio-state").textContent, beat:beat(player.spectrum()),
+          position, at:player.requested ? Date.now() : 0, length:Math.max(frontier,storedLength),
+          sound:Math.round(48000*frontier), whole:player.finished, status:currentState, part:total>0?Math.min(1,current/total):null,
+          ready:!$("play").disabled, previous:!$("previous").disabled, next:!$("next").disabled,
+          pet:pets.pet, liked:active?.song?.rating>0,
+        };
+      },
+      act:{
+        toggle:()=>$("play").click(), previous:()=>$("previous").click(), next:()=>$("next").click(),
+        seek:(seconds)=>player.seek(Number(seconds)||0),
+        pet:()=>pets.born().then(()=>mini.send(),()=>{}),
+      },
+    });
+    // The look may have been changed in the small window itself.
+    window.addEventListener("focus",()=>api("/api/desktop").then((response)=>response.json()).then((desktop)=>{ $("minimized-look").value=desktop.minimized; }).catch(()=>{}));
+  }).catch((failure)=>console.warn("The small window is not available",failure));
 }
 $("settings-close").onclick=()=>$("settings-dialog").close();
 
@@ -4653,7 +5167,7 @@ function reloadAfterRestart({waitForLoRA=false}={}) {
 }
 
 // Stopping the service from the page, for people who never open a terminal. The desktop
-// client has its own "Stop service and quit" in the tray menu, which also closes the window.
+// client has "Quit completely" in the General settings, in its menus and in the tray.
 if (new URLSearchParams(location.search).get("client")==="desktop") $("service-settings").hidden=true;
 $("stop-service").onclick=async()=>{
   if (!confirm(t("settings.stop.confirm"))) return;
@@ -4671,25 +5185,30 @@ $("stop-service").onclick=async()=>{
   $("stopped-dialog").showModal();
 };
 
-$("sampling-reset").onclick=()=>{ if(samplingDefaults) fillSampling(samplingDefaults); };
 
-// Studio: stems of the current song. Only one of the two players sounds at a time.
-const studio=new Studio({problem:showProblem,onOpen:()=>player.pause()});
+// Only one player sounds at a time.
 const beforeMainPlay=player.beforePlay;
-player.beforePlay=()=>{ beforeMainPlay?.(); studio.pause(); visuals?.pause(); };
-$("song-studio").onclick=()=>{ if(active) studio.open(active); };
-// Music videos: the page and its shaders load when someone first asks for one.
+player.beforePlay=()=>{ beforeMainPlay?.(); visuals?.pause(); projects?.pause(); };
+// The stems of a song are worked on in the editor: in the project that has them, or in a new one.
+$("song-studio").onclick=()=>{ if(active) openStems(active); };
+// A song's music video is a project of the editor. The older page is still there at #video=.
+let afterProject=null;      // where the page goes when the project is left; null is the library
+async function openFilm(song,choice,after=null) {
+  try {
+    const {startFilm}=await import("/project.js"), editor=await editorPage();
+    afterProject=after;
+    await editor.open(startFilm(song,choice));
+  } catch(e) { error(e.message); if(afterProject===after) { afterProject=null; after?.(); } }
+}
 let visuals;
-let afterVisuals=null;      // where the page goes when the music video is left; null is the library
-async function openVisuals(song,choice,after=null) {
+async function openVisuals(song) {
   try {
     const {Visuals}=await import("/visuals.js");
-    visuals ||= new Visuals({problem:showProblem,onOpen:()=>player.pause(),setup:openPictures,onClose:()=>{ loadHistory(); const after=afterVisuals; afterVisuals=null; after?.(); }});
-    afterVisuals=after;
-    await visuals.open(song,choice);
-  } catch(e) { afterVisuals=null; error(e.message); after?.(); }
+    visuals ||= new Visuals({problem:showProblem,onOpen:()=>player.pause(),setup:openPictures,onClose:()=>loadHistory()});
+    await visuals.open(song);
+  } catch(e) { error(e.message); }
 }
-$("song-visuals").onclick=()=>{ if(active) openVisuals(active); };
+$("song-visuals").onclick=()=>{ if(active) openFilm(active); };
 let visualsTab;
 async function showVisualsTab() {
   try {
@@ -4701,17 +5220,56 @@ async function showVisualsTab() {
       drop:async({id})=>{ try { openVersion(await (await api(`/api/sessions/${id}`)).json()); } catch(e) { error(e.message); } },
       ask:async(path,body)=>(await api(path,body)).json(),
       library:new URLSearchParams(location.search).get("client")==="desktop"?"/__desktop/setup?task=clip":"",
-      problem:error, settings:openProviders, video:openVisuals, image:openPictures});
+      problem:error, settings:openProviders, video:openFilm, image:openPictures});
     visualsTab.offer();
   } catch(e) { error(e.message); }
 }
 $("song-spin").onclick=()=>{ if(active) spin.view.fromSong({id:active.id,title:active.song.title}); };
-async function openStudioFromAddress() {
-  const [,page,id]=/^#(studio|video)=([0-9a-f]{32})$/.exec(location.hash)||[];
-  if(!id) return;
+// The editor of many tracks loads when a project is opened.
+async function editorPage() {
+  const {Editor}=await import("/project.js");
+  return projects ||= new Editor({problem:showProblem,onOpen:()=>player.pause(),moved:()=>localAi.moved(),helper:()=>localAi.toggle(),onClose:()=>{ loadHistory(); const after=afterProject; afterProject=null; after?.(); },settings:openProviders,songModels});
+}
+async function openProject(id,song=null) {
   try {
-    const song=await (await api(`/api/sessions/${id}`)).json();
-    if(page==="studio") studio.open(song);
+    const {startProject}=await import("/project.js"), editor=await editorPage();
+    await editor.open(id||startProject(song));
+    if(id && song) await editor.addSong(song);
+  } catch(e) { error(e.message); }
+}
+async function openStems(song) {
+  try {
+    const {startStems}=await import("/project.js"), editor=await editorPage();
+    await editor.open(startStems(song));
+    editor.showStems(song.id);
+  } catch(e) { error(e.message); }
+}
+async function chooseProject(song=null) {
+  try { await (await import("/project-list.js")).showProjects({open:(id,one)=>openProject(id,one),song}); } catch(e) { error(e.message); }
+}
+$("projects-open").onclick=()=>chooseProject();
+$("song-project").onclick=()=>{ if(active) chooseProject(active); };
+async function openStudioFromAddress() {
+  const [,project]=/^#project=([0-9a-f]{32})$/.exec(location.hash)||[];
+  if(project) { if(projects?.id!==project||!projects.project) await openProject(project); return; }
+  const hash=location.hash;
+  const [,page,id]=/^#(studio|video)=([0-9a-f]{32})$/.exec(hash)||[];
+  if(!id) return;
+  let response;
+  try { response=await api(`/api/sessions/${id}`); }
+  catch(e) {
+    if(e.status!==404) return error(e.message);
+    // The song may have been deleted since this link was saved.
+    if(fault===e.message) fault="";
+    if(location.hash!==hash) return;
+    const url=new URL(location.href);
+    url.hash="";
+    window.history.replaceState(window.history.state,"",url);
+    return songGone(id);
+  }
+  try {
+    const song=await response.json();
+    if(page==="studio") await openStems(song);
     else if(!visuals?.shows(id)) await openVisuals(song);
   } catch(e) { error(e.message); }
 }

@@ -89,7 +89,7 @@ acemusic download --models /path/to/models --source modelscope --precision int4
 | 选择项 | 选择方式 |
 | --- | --- |
 | 子目录 | NVIDIA GPU：下载启动配置所选精度的语言模型（`lm`、`lm-int8` 或 `lm-int4`；若仓库没有该精度，则按服务的同一规则替换）、`dit` 和 `decoder`。Apple 芯片：先下载 MLX 预先量化好的语言模型 `lm-mlx-4bit`（使用 `--precision int8` 时为 `lm-mlx-8bit`；使用 `--precision bf16`，或仓库中没有这个文件夹时为 `lm`），再下载 `drafter`、`dit` 和 `decoder`。AMD GPU：下载 `lm`、`dit` 和 `decoder`；Linux 上的 ROCm vLLM 构建读取 `lm`，Windows 上的图捕获运行时会自行将其打包为 4 位。`--precision` 可指定其他精度的语言模型。 |
-| 下载平台 | `--source huggingface`、`modelscope` 或 `auto`（默认）：Hugging Face 在五秒内响应时使用它，否则使用 ModelScope。`HF_ENDPOINT` 和 `MODELSCOPE_DOMAIN` 用于指定镜像。 |
+| 平台 | `--source huggingface`、`modelscope` 或 `auto`（默认）：Hugging Face 响应正常时使用它，否则使用 ModelScope 或 hf-mirror.com。下载中断或过慢时换一个源从断点继续。`ACEMUSIC_DOWNLOAD_SOURCE=auto\|official\|mirror` 或 `POST /api/downloads` 决定是否使用镜像，对引擎和依赖包同样有效。`HF_ENDPOINT` 和 `MODELSCOPE_DOMAIN` 可指定其他地址。 |
 | 仓库 | Hugging Face 上为 `ACE-Music/ACE-Music-V1-Flash`，ModelScope 上为 `ACEMusic/ACE-Music-V1-Flash`；`ACEMUSIC_MODEL_REPOSITORY` 可指定其他仓库。 |
 | 访问令牌 | `HF_TOKEN` 或登录 Hugging Face 时保存的令牌；`MODELSCOPE_API_TOKEN`。访问私有仓库时，没有令牌的请求会被拒绝。 |
 | 存放目录 | 优先使用 `--models`，其次是已保存的模型文件夹，最后是 `$XDG_DATA_HOME/acemusic/models`（默认 `~/.local/share/acemusic/models`）。 |
@@ -159,7 +159,7 @@ acemusic run "Instrumental jazz trio" -o jazz.flac --json
 - `acemusic stop ID` 停止一首歌的生成，并保留已完成的音频。它不会关闭服务或释放所有模型内存。
 - `pause` 和 `stop` 可从其他终端或脚本控制已有服务；服务未运行时，这两个命令都不会启动它。`resume` 可以重新启动服务，继续生成已保存的歌曲。
 - `acemusic service stop` 关闭 `ACEMUSIC_HOST` 指定的服务并释放模型，适用于前台服务和自动启动的后台服务。它直接发送关闭请求，无需等待模型就绪，然后等待服务端口拒绝连接；关闭操作不会启动尚未运行的服务。成功时，`--json` 返回 `{"running":false,"host":"…"}`，包括端口已经拒绝连接的情况。网络超时和地址解析错误会作为错误报告，不会被视为关闭成功。`--quiet` 隐藏进度，保留结果和错误输出。
-- 页面也能停止服务：打开**设置**，再点击**停止服务**。页面会发送相同的关闭请求，然后显示服务已停止。桌面客户端则在托盘菜单中提供**停止服务并退出**。
+- 页面也能停止服务：打开**设置**，再点击**停止服务**。页面会发送相同的关闭请求，然后显示服务已停止。桌面客户端则在图标菜单中提供**完全退出**。
 - 关闭请求被接受后，CLI 会轮询最多约 45 秒。如果服务仍在响应，命令以退出码 1 退出，并报告超时。等待期间按 Ctrl-C 会以退出码 130 退出，但不会取消关闭请求。执行器现有的清理流程最多等待 30 秒，然后终止其余受管进程。
 - 在运行 `serve` 的终端中按 Ctrl-C，会关闭前台服务。受限的 `--upstream-port` 网页代理不会转发关闭请求。
 - 要更改启动时使用的模型或后端，先完成或停止正在生成的歌曲，关闭该服务，再使用新参数启动。在同一端口启动另一个服务器不会重新配置原服务。

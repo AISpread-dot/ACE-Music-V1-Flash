@@ -1,9 +1,12 @@
 //! HTTP compatibility adapter. Blocking storage/model work never blocks Tokio's IO threads.
 use super::{
-    App, new_id, saved_settings, valid_id,
+    App,
+    library::read_references,
+    new_id, saved_settings, valid_id,
     web_files::{page_version, static_file},
     write_settings,
 };
+use acemusic::mirrors::Choice;
 use anyhow::{Context, Result, bail};
 use axum::{
     Router,
@@ -20,6 +23,7 @@ use std::{
     sync::{Arc, atomic::Ordering},
     time::Duration,
 };
+use tokio::io::AsyncReadExt;
 use tokio_util::io::ReaderStream;
 
 pub(super) struct Reply {
@@ -71,18 +75,50 @@ impl Reply {
         }
     }
     pub(super) async fn response(self) -> Response {
+        self.ranged(None).await
+    }
+
+    /// The reply, or the part of its file that the request's `Range` names: a page reads a
+    /// long video piece by piece instead of holding all of it.
+    pub(super) async fn ranged(mut self, range: Option<String>) -> Response {
         let mut length = self.body.len() as u64;
+        let mut part = None;
+        let seekable = self.file.is_some() && !self.remove && self.status == 200;
         let body = if let Some(path) = self.file {
             match tokio::fs::File::open(&path).await {
-                Ok(file) => {
+                Ok(mut file) => {
                     if let Ok(metadata) = file.metadata().await {
                         length = metadata.len();
+                    }
+                    let whole = length;
+                    match range
+                        .filter(|_| seekable)
+                        .and_then(|range| byte_range(&range, whole))
+                    {
+                        Some(Some((start, end))) => {
+                            use tokio::io::AsyncSeekExt;
+                            if let Err(error) = file.seek(std::io::SeekFrom::Start(start)).await {
+                                return (StatusCode::INTERNAL_SERVER_ERROR, error.to_string())
+                                    .into_response();
+                            }
+                            length = end - start + 1;
+                            self.status = 206;
+                            part = Some(format!("bytes {start}-{end}/{whole}"));
+                        }
+                        Some(None) => {
+                            return Response::builder()
+                                .status(StatusCode::RANGE_NOT_SATISFIABLE)
+                                .header("Content-Range", format!("bytes */{whole}"))
+                                .body(Body::empty())
+                                .unwrap();
+                        }
+                        None => {}
                     }
                     // Unix keeps an open export readable after unlink, including disconnected clients.
                     if self.remove {
                         let _ = tokio::fs::remove_file(path).await;
                     }
-                    Body::from_stream(ReaderStream::new(file))
+                    Body::from_stream(ReaderStream::with_capacity(file.take(length), 1 << 16))
                 }
                 Err(error) => {
                     return (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()).into_response();
@@ -97,6 +133,12 @@ impl Reply {
             .header("Content-Length", length)
             .header("Cache-Control", "no-store")
             .header("X-Page-Version", page_version());
+        if seekable {
+            response = response.header("Accept-Ranges", "bytes");
+        }
+        if let Some(part) = part {
+            response = response.header("Content-Range", part);
+        }
         if let Some(download) = self.download {
             response = response.header("Content-Disposition", download);
         }
@@ -145,6 +187,8 @@ async fn shutdown(app: Arc<App>) {
     // Process termination can wait for active inference; keep it off Tokio's IO threads.
     let _ = tokio::task::spawn_blocking(move || {
         app.pictures.stop();
+        app.writer.stop();
+        app.encoder.stop();
         app.engine().shutdown();
     })
     .await;
@@ -156,14 +200,49 @@ async fn wait_for_shutdown(app: &App) {
     }
 }
 
+/// The first and last byte of `bytes=a-b`, `bytes=a-` or `bytes=-n` in a file of `whole` bytes.
+/// None for anything else, which is answered with the whole file; Some(None) when the file ends
+/// before the range begins.
+fn byte_range(range: &str, whole: u64) -> Option<Option<(u64, u64)>> {
+    let (start, end) = range.strip_prefix("bytes=")?.split_once('-')?;
+    let last = whole.checked_sub(1);
+    let found = if start.is_empty() {
+        let count: u64 = end.parse().ok()?;
+        last.filter(|_| count > 0)
+            .map(|last| (whole.saturating_sub(count), last))
+    } else {
+        let start: u64 = start.parse().ok()?;
+        let end = if end.is_empty() {
+            u64::MAX
+        } else {
+            end.parse().ok()?
+        };
+        if end < start {
+            return None;
+        }
+        last.filter(|last| start <= *last)
+            .map(|last| (start, end.min(last)))
+    };
+    Some(found)
+}
+
 async fn handler(State(app): State<Arc<App>>, request: Request) -> Response {
     // Bound request bodies and the number buffered at once; audio exports stream from disk.
     static REQUESTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(16);
     static UPLOADS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
-    let _permit = REQUESTS
-        .acquire()
-        .await
-        .expect("request semaphore stays open");
+    // Who waits for a picture of a project must not keep out the browser that draws it.
+    let waits =
+        request.uri().path() == "/api/stage/next" || request.uri().path().ends_with("/look");
+    let _permit = if waits {
+        None
+    } else {
+        Some(
+            REQUESTS
+                .acquire()
+                .await
+                .expect("request semaphore stays open"),
+        )
+    };
     let (parts, body) = request.into_parts();
     if let Some(refused) = super::guard::check(&parts) {
         return refused;
@@ -185,8 +264,15 @@ async fn handler(State(app): State<Arc<App>>, request: Request) -> Response {
         50_000_000
     } else if path.ends_with("/video/edit") {
         super::visuals::EDIT_LIMIT
-    } else if path.ends_with("/video") || path.ends_with("/video/media") {
+    } else if super::projects::project_path(&path)
+        .is_some_and(|(_, action)| matches!(action, "media" | "film"))
+        || path.starts_with("/api/stage/")
+        || path.ends_with("/video")
+        || path.ends_with("/video/media")
+    {
         super::visuals::PIECE_LIMIT
+    } else if path == "/api/projects" || path.starts_with("/api/projects/") {
+        super::projects::PATCH_LIMIT
     } else if path.ends_with("/pictures") {
         // Pictures to begin and end clips with can come with the request.
         20_000_000
@@ -218,6 +304,11 @@ async fn handler(State(app): State<Arc<App>>, request: Request) -> Response {
             .into_owned()
             .collect();
     let is_post = parts.method == "POST";
+    let range = parts
+        .headers
+        .get("Range")
+        .and_then(|value| value.to_str().ok())
+        .map(String::from);
     let result = tokio::task::spawn_blocking(move || {
         dispatch(
             &app,
@@ -230,7 +321,7 @@ async fn handler(State(app): State<Arc<App>>, request: Request) -> Response {
     })
     .await;
     match result {
-        Ok(Ok(reply)) => reply.response().await,
+        Ok(Ok(reply)) => reply.ranged(range).await,
         Ok(Err(error)) => {
             let message = error.to_string();
             if message == "Not found" {
@@ -276,6 +367,56 @@ async fn handler(State(app): State<Arc<App>>, request: Request) -> Response {
     }
 }
 
+/// What a source named in a change needs to be played: a song by its id, a file by its name.
+fn project_source(app: &App, path: &str, wanted: &serde_json::Value) -> Result<serde_json::Value> {
+    let text = |name: &str| {
+        wanted[name]
+            .as_str()
+            .filter(|text| !text.is_empty())
+            .with_context(|| format!("The source needs '{name}'"))
+    };
+    Ok(match text("kind")? {
+        kind @ ("song" | "stem") => {
+            let id = text("id")?;
+            let job = app.store.lock().unwrap().get(id)?;
+            if job.samples == 0 {
+                bail!("Song {id} has no sound yet");
+            }
+            let name = job.public()["song"]["title"].clone();
+            if kind == "song" {
+                json!({"kind": "song", "id": id, "name": name, "length": job.samples})
+            } else {
+                let stem = text("stem")?;
+                let (url, gain) = super::stems::playable(app, id, stem)?;
+                json!({"kind": "stem", "id": id, "stem": stem, "name": name, "url": url, "gain": gain, "length": job.samples})
+            }
+        }
+        "video" | "audio" | "image" => {
+            let id = path.split('/').nth(3).unwrap_or("");
+            let wanted_file = text("file")
+                .or_else(|_| text("name"))
+                .or_else(|_| text("url"))?;
+            let mut found = super::projects::find_file(&app.projects(), id, wanted_file)?;
+            // The sound of a video can be used alone.
+            if wanted["kind"] == "audio" && found["sound"] == true {
+                found["kind"] = json!("audio");
+            }
+            if found["kind"] != wanted["kind"] {
+                bail!("'{wanted_file}' is of kind {}", found["kind"]);
+            }
+            found
+        }
+        kind @ ("theme" | "effect") => json!({"kind": kind, "id": text("id")?}),
+        "text" => {
+            json!({"kind": "text", "text": text("text")?, "style": wanted["style"].as_str().unwrap_or("title")})
+        }
+        "code" => {
+            json!({"kind": "code", "code": text("code")?, "name": wanted["name"].as_str().unwrap_or("")})
+        }
+        _ => bail!("'kind' is one of song, stem, audio, video, image, theme, effect, text, code"),
+    })
+}
+
 fn dispatch(
     app: &Arc<App>,
     method: &str,
@@ -304,7 +445,10 @@ fn dispatch(
         && !path.ends_with("/video")
         && !path.ends_with("/video/media")
         && !path.ends_with("/stems/references")
+        && !super::projects::project_path(path)
+            .is_some_and(|(_, action)| matches!(action, "media" | "film"))
         && path != "/api/library/upload"
+        && !path.starts_with("/api/stage/")
     {
         if body.is_empty() {
             json!({})
@@ -320,6 +464,27 @@ fn dispatch(
             .and_then(|v| v.to_str().ok())
             .unwrap_or("")
     };
+    if path.starts_with("/api/stage/") {
+        return super::stage::route(method, path, &query, body);
+    }
+    if path == "/api/projects" || path.starts_with("/api/projects/") {
+        if let Some((id, "make")) = super::projects::project_path(path) {
+            return super::project_make::route(app, method, id, &data);
+        }
+        if let Some((id, "captions")) = super::projects::project_path(path) {
+            return super::project_captions::route(app, method, id, &data);
+        }
+        let resolve = |source: &serde_json::Value| project_source(app, path, source);
+        return super::projects::route(
+            &app.projects(),
+            &resolve,
+            method,
+            path,
+            &query,
+            body,
+            &data,
+        );
+    }
     let json = match (method, path) {
         ("GET", "/api/info") => app.info()?,
         ("GET", "/api/startup") => {
@@ -337,7 +502,7 @@ fn dispatch(
             }
             if app.info.lock().unwrap()["readiness"] == "cold" {
                 app.info.lock().unwrap()["readiness"] = json!("warming");
-                app.pictures.make_way();
+                app.make_way();
                 if let Err(error) = app.engine().call("wake", json!({})) {
                     app.info.lock().unwrap()["readiness"] = json!("failed");
                     return Err(error);
@@ -413,9 +578,15 @@ fn dispatch(
         }
         ("GET", "/api/assistants") => super::assistants::state()?,
         ("POST", "/api/assistants") => super::assistants::change(&data)?,
+        ("GET", "/api/language") => super::local_ai::models(app),
+        ("POST", "/api/language") => super::local_ai::configure(app, &data)?,
+        ("GET", "/api/assistant") => super::local_ai::talk(app, &query)?,
+        ("POST", "/api/assistant") => super::local_ai::say(app, &data)?,
         ("GET", "/api/pictures") => super::pictures::overview(app)?,
         ("GET", "/api/pictures/versions") => super::pictures::published()?,
         ("POST", "/api/pictures") => super::pictures::configure(app, &data)?,
+        ("GET", "/api/encoder") => super::encoder::overview(app)?,
+        ("POST", "/api/encoder") => super::encoder::configure(app, &data)?,
         ("GET", "/api/models/installed") => {
             // Recheck the service's directory on demand. A user can add weights
             // while this process is running. Never accept a path from the page.
@@ -492,18 +663,38 @@ fn dispatch(
             return Ok(reply);
         }
         ("GET", "/api/settings") => app.settings.lock().unwrap().clone(),
-        // Choices of the desktop client, which reads them from the settings file itself.
-        // Saving them does not restart the service.
-        ("GET", "/api/desktop") => {
-            json!({"close_to_tray": acemusic::settings::read()["close_to_tray"] == true})
-        }
+        // What stands on the desktop while the desktop client's window is away. The client reads
+        // it from the settings file itself; saving it does not restart the service.
+        ("GET", "/api/desktop") => desktop_choices(),
         ("POST", "/api/desktop") => {
-            let close_to_tray = data
-                .get("close_to_tray")
-                .and_then(Value::as_bool)
-                .context("close_to_tray must be true or false")?;
-            acemusic::settings::merge(&json!({ "close_to_tray": close_to_tray }))?;
-            json!({ "close_to_tray": close_to_tray })
+            let (look, pet) = (data.get("minimized"), data.get("pet"));
+            if look.is_none() && pet.is_none() {
+                bail!("Give minimized or pet");
+            }
+            if let Some(look) = look {
+                let known = acemusic::settings::MINIMIZED;
+                if !known.iter().any(|name| look == name) {
+                    bail!("minimized must be one of {}", known.join(", "));
+                }
+                acemusic::settings::merge(&json!({"minimized": look}))?;
+            }
+            if let Some(pet) = pet {
+                acemusic::settings::draw_pet(pet)?;
+            }
+            desktop_choices()
+        }
+        // Where models, engines and packages are downloaded from (acemusic::mirrors).
+        ("GET", "/api/downloads") => json!({"source": acemusic::mirrors::choice().name()}),
+        ("POST", "/api/downloads") => {
+            let choice = data["source"].as_str().and_then(Choice::parse);
+            let choice = choice.with_context(|| {
+                format!(
+                    "source must be one of {}",
+                    Choice::ALL.map(Choice::name).join(", ")
+                )
+            })?;
+            choice.save()?;
+            json!({"source": acemusic::mirrors::choice().name()})
         }
         // Whether a newer release is published (acemusic::update). GET does not ask the
         // network; POST saves `auto` and `skip`, and with `check: true` asks now.
@@ -772,7 +963,7 @@ fn dispatch(
                 bail!("This service cannot change the model precision");
             }
             app.info.lock().unwrap()["readiness"] = json!("warming");
-            app.pictures.make_way();
+            app.make_way();
             // 202: the reload is accepted at once; /api/info reports readiness as it changes.
             let reloading = app.clone();
             std::thread::spawn(move || {
@@ -803,6 +994,13 @@ fn dispatch(
 }
 
 /// The MLX width (`--bits`) of a precision the language model reports.
+fn desktop_choices() -> Value {
+    json!({
+        "minimized": acemusic::settings::minimized(),
+        "pet": acemusic::settings::pet(),
+    })
+}
+
 fn mlx_bits(precision: &Value) -> Option<u8> {
     match precision.as_str()? {
         "BF16" => Some(16),
@@ -1045,6 +1243,8 @@ fn session_route(
             ));
         }
         ("POST", "encode") => app.encode(&job)?,
+        ("GET", "reference") => read_references(&directory),
+        ("POST", "reference") => app.make_reference(&job, &data)?,
         ("POST", "score") => {
             let saved = saved_settings();
             let folder = saved["sheetsage2"].as_str().unwrap_or("");
@@ -1090,6 +1290,7 @@ fn session_route(
                 {
                     bail!("Install SheetSage2 first");
                 }
+                app.writer.make_way();
                 let _held = app.pictures.hold();
                 let result = app.engine().call(
                     "score",
@@ -1204,6 +1405,7 @@ pub(super) fn session_path(path: &str) -> Option<(&str, &str)> {
                     | "visuals"
                     | "video"
                     | "encode"
+                    | "reference"
                     | "video/media"
                     | "video/edit"
             ) =>
@@ -1219,4 +1421,26 @@ pub(super) fn session_path(path: &str) -> Option<(&str, &str)> {
         None => (remainder, ""),
     };
     valid_id(id).then_some((id, action))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::byte_range;
+
+    #[test]
+    fn a_range_names_bytes_that_the_file_has() {
+        assert_eq!(byte_range("bytes=0-3", 10), Some(Some((0, 3))));
+        assert_eq!(byte_range("bytes=4-", 10), Some(Some((4, 9))));
+        assert_eq!(byte_range("bytes=4-99", 10), Some(Some((4, 9))));
+        assert_eq!(byte_range("bytes=-3", 10), Some(Some((7, 9))));
+        assert_eq!(byte_range("bytes=-30", 10), Some(Some((0, 9))));
+        for beyond in ["bytes=10-", "bytes=-0"] {
+            assert_eq!(byte_range(beyond, 10), Some(None));
+        }
+        assert_eq!(byte_range("bytes=0-", 0), Some(None));
+        // Answered with the whole file.
+        for other in ["bytes=5-2", "bytes=0-1,4-5", "items=0-1", "bytes=a-b"] {
+            assert_eq!(byte_range(other, 10), None);
+        }
+    }
 }

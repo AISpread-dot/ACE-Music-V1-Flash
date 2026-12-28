@@ -35,6 +35,7 @@ Commands:
   separate    Split a library song into stems with an audio.cpp separation model
   picture     Draw artwork or video clips for a library song with an image or video model on this computer
   video       Make a music video of a library song, drawn from its sound
+  project     Edit a film of songs, stems, speech, sounds, pictures, videos, themes, texts and code on many tracks
   mcp         Serve these commands as tools to an assistant such as ChatGPT or Claude (MCP over standard input and output)
   ps          Show model and task status without starting models
   pause       Pause a generation from another terminal or script; keep models loaded
@@ -42,7 +43,9 @@ Commands:
   resume      Resume a paused song
   retake      Keep a prefix and regenerate the rest
   replace     Write part of a finished song again, insert music or cut a part out
+  remix       Make a song again in another style, with its melody and words
   encode      Encode an uploaded song so it can be retaken or rendered again
+  reference   Prepare a song as the voice or the style of new songs
   rerender    Make a finished song's audio again from its music tokens
   export      Save a song's audio
   upload      Add an audio file to the library
@@ -73,7 +76,7 @@ Options:
       --sheetsage2             Include SheetSage2 and MERT for covers (non-commercial)
       --audio-encoder          Include the audio encoder for uploaded songs, the Hissyfilter and the BF16 language model (research, learning and personal use only)
       --models <models>        Folder to download into; defaults to the saved models folder
-      --source <source>        Where to download from; auto takes Hugging Face when it answers, else ModelScope [default: auto] [possible values: auto, huggingface, modelscope]
+      --source <source>        Where to download from; auto takes the source that answers best, Hugging Face first [default: auto] [possible values: auto, huggingface, modelscope]
       --precision <precision>  Language model precision instead of the choice for this GPU [possible values: bf16, int8, int4, fp8, mxfp8]
       --with-drafter           Enable DSpark for the selected LM; prepare the vLLM music drafter locally
   -h, --help                   Print help
@@ -122,7 +125,7 @@ Options:
       --sheetsage2             Include SheetSage2 and MERT for covers (non-commercial)
       --audio-encoder          Include the audio encoder for uploaded songs, the Hissyfilter and the BF16 language model (research, learning and personal use only)
       --models <models>        Folder to download into; defaults to the saved models folder
-      --source <source>        Where to download from; auto takes Hugging Face when it answers, else ModelScope [default: auto] [possible values: auto, huggingface, modelscope]
+      --source <source>        Where to download from; auto takes the source that answers best, Hugging Face first [default: auto] [possible values: auto, huggingface, modelscope]
       --precision <precision>  Language model precision instead of the choice for this GPU [possible values: bf16, int8, int4, fp8, mxfp8]
       --dry-run                Show what would be downloaded and stop
   -h, --help                   Print help
@@ -355,6 +358,9 @@ Options:
       --plan-caption-file <file>     UTF-8 file for --plan-caption
       --plan <file>                  Plan file from `acemusic plan`; fixes its fields
       --cover <cover>                Library song or audio file to cover
+      --style <style>                Library song or audio file whose sound the new song follows
+      --style-as <style-as>          Where the model finds the style: the prompt's reference slot, an earlier chat turn, or both [default: slot] [possible values: slot, turn, both]
+      --voice <voice>                Library song or audio file whose singer sings the new lyrics
       --whole-song                   Render once after all music tokens
       --no-think                     ACE-Step 1.5: the language model writes only the plan, and the DiT makes the song from it without music tokens
       --hissyfilter <hissyfilter>    Filter strength after the audio decoder, 0 to 1 (0 turns it off)
@@ -529,7 +535,7 @@ Options:
       --cancel           Cancel this song's running separation
   -h, --help             Print help
 
-Stems are kept with the song and open in the Studio page. Saved stems keep the song's loudness, so they add up to the exported song. Each model's license applies to its output.
+Stems are kept with the song and open in the editor. Saved stems keep the song's loudness, so they add up to the exported song. Each model's license applies to its output.
 ```
 
 ## picture
@@ -593,6 +599,55 @@ Options:
   -h, --help               Print help
 
 A browser draws the video on this computer's graphics card: Chrome, Edge, Chromium or Brave without a window, or the usual browser when none of them is installed.
+```
+
+## project
+
+```text
+Edit a film of songs, stems, speech, sounds, pictures, videos, themes, texts and code on many tracks
+
+Usage: acemusic project [OPTIONS] <action> [project] [input]
+
+Arguments:
+  <action>   What to do [possible values: list, new, show, edit, make, captions, look, add, undo, join, changes, export, delete]
+  [project]  Project id, the beginning of one, or its exact name
+  [input]    edit: the changes as JSON, a file with them, or - for standard input. make: the words of one clip, or a list of clips as JSON, as for edit; nothing shows what can be made here. add: a picture, video or sound file
+
+Options:
+      --json                 Print one JSON result
+  -q, --quiet                Suppress progress on stderr
+      --name <name>          new: name of the project
+      --song <song>          new: begin with this library song
+      --shape <shape>        new: shape of the picture [possible values: 16:9, 9:16, 1:1, 4:5, 3:4, 4:3, 21:9]
+      --by <by>              Who makes the change. Give each agent its own name [default: cli]
+      --note <note>          edit: what the change is for, in a few words
+      --doing <doing>        edit, join: what this agent works on, shown to the others
+      --base <base>          edit: the revision the changes were decided on. A clip somebody else has changed since is then refused
+      --dry-run              edit: say what would happen and change nothing
+      --kind <kind>          make: what the words are for [possible values: speech, sound, music, picture, video]
+      --model <model>        make, captions: model ID
+      --language <language>  captions: the language spoken, such as Chinese; found by itself otherwise
+      --lyrics               captions: write down what is sung in the songs instead of what is said
+      --clear                captions: take the captions away that are there
+      --voice <voice>        make: voice of the speech model
+      --seconds <seconds>    make: length of a sound, music or video
+      --start <start>        make: where the clip begins, in seconds, or 'end', 'after:CLIP' (default end)
+      --clip <clip>          make: make this clip again, with other words or as it was. captions: listen to this clip alone
+      --cancel <cancel>      make: stop making this clip
+      --paid                 make: you agreed to pay for clips or music made online
+      --no-wait              make: return at once; show lists what is being made
+      --at <at>              look: times in seconds, separated by commas
+      --from <from>          look, export: begin here, in seconds
+      --to <to>              look, export: end here, in seconds
+      --count <count>        look: how many pictures between --from and --to (default 12)
+      --width <width>        look: width of each picture
+      --since <since>        changes: only those after this revision
+      --revision <revision>  undo: this change instead of the last one of --by
+      --quality <quality>    export: lines of the picture [default: 1080] [possible values: 720, 1080, 2160]
+  -o, --output <output>      look: JPEG file; export: MP4 file
+  -h, --help                 Print help
+
+Several agents can work on one project at once, beside the person who has it open in the page. Changes to different clips are both kept. Seeing and exporting a project needs Chrome, Edge, Chromium or Brave.
 ```
 
 ## mcp
@@ -730,6 +785,37 @@ Options:
 Give all of the song's lyrics with --lyrics or --lyrics-file, with the section's words changed. The song outside the section keeps its audio, except for up to 0.64 seconds next to each join.
 ```
 
+## remix
+
+```text
+Make a song again in another style, with its melody and words
+
+Usage: acemusic remix [OPTIONS] <song> <description>
+
+Arguments:
+  <song>         Song ID, unique ID prefix or exact title
+  <description>  The new style; the song follows it word for word
+
+Options:
+      --json                         Print one JSON result
+  -q, --quiet                        Suppress progress on stderr
+      --lyrics <lyrics>              Lyrics text
+      --lyrics-file <lyrics-file>    UTF-8 lyrics file; '-' reads stdin
+      --score-output <score-output>  Score file; defaults to the audio filename with a score extension
+      --score-format <score-format>  Score export format; defaults to score extension, otherwise abc [possible values: abc, midi, musicxml]
+  -o, --output <output>              Audio file; '-' writes binary stdout
+      --format <format>              Audio format; defaults to output extension, otherwise flac [possible values: flac, mp3, wav, m4a, opus, ogg]
+      --style <style>                Library song or audio file whose sound the new song follows
+      --style-as <style-as>          Where the model finds the style: the prompt's reference slot, an earlier chat turn, or both [default: slot] [possible values: slot, turn, both]
+      --bpm <bpm>                    New tempo, 30 to 300; the melody keeps the nearest pace
+      --speed <speed>                How many times faster the song plays, 0.5 to 2; 1.2 is 20% faster
+      --melody-only                  Keep the melody and let the model choose the chords
+      --seed <seed>                  Sampling seed
+  -h, --help                         Print help
+
+The song's score is what stays: its melody and, without --melody-only, its chords. A song without a score needs SheetSage2 (`acemusic sheetsage2`). Name instruments, drums and bass in the description, and what should be gone.
+```
+
 ## encode
 
 ```text
@@ -746,6 +832,28 @@ Options:
   -h, --help   Print help
 
 Needs `acemusic setup --audio-encoder`. The song's description and lyrics help the tokenizer; set them first with `acemusic edit`.
+```
+
+## reference
+
+```text
+Prepare a song as the voice or the style of new songs
+
+Usage: acemusic reference [OPTIONS] --as <as> <song>
+
+Arguments:
+  <song>  Song ID, unique ID prefix, exact title, or an audio file
+
+Options:
+      --json                       Print one JSON result
+  -q, --quiet                      Suppress progress on stderr
+      --lyrics <lyrics>            Lyrics text
+      --lyrics-file <lyrics-file>  UTF-8 lyrics file; '-' reads stdin
+      --as <as>                    What new songs take from it [possible values: voice, style]
+      --start <start>              Where the clip starts, in seconds; default: the passage with the most singing or sound
+  -h, --help                       Print help
+
+Needs `acemusic setup --audio-encoder`. A clip has up to 20 seconds. A voice is separated from its song first, and its words are transcribed unless --lyrics or --lyrics-file gives them. `acemusic run --voice SONG` and `--style SONG` prepare a song that has no clip yet.
 ```
 
 ## rerender

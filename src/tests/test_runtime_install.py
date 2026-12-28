@@ -12,6 +12,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 from unittest.mock import patch
 
@@ -32,13 +33,31 @@ with (root / "calls.jsonl").open("a") as out:
 if "--managed-python" in sys.argv and "UV_PYTHON_PREFERENCE" in os.environ:
     print("error: the argument `--managed-python` cannot be used with `--python-preference`", file=sys.stderr)
     sys.exit(2)
+if sys.argv[1] == "venv":
+    import subprocess
+    sys.exit(subprocess.call([sys.executable, "-m", "venv", "--without-pip", sys.argv[-1]]))
 print("fixture dependency progress", file=sys.stderr, flush=True)
 time.sleep(0.15)
+lock = pathlib.Path("uv.lock").read_text(encoding="utf-8")
+with (root / "places.jsonl").open("a") as out:
+    out.write(json.dumps([
+        "https://files.pythonhosted.org/packages/" in lock,
+        "https://mirrors.aliyun.com/pypi/packages/" in lock,
+        "https://pypi.tuna.tsinghua.edu.cn/packages/" in lock,
+        os.environ.get("UV_PYTHON_INSTALL_MIRROR", ""),
+    ]) + "\n")
+unreachable = root / "unreachable"
+if unreachable.exists() and unreachable.read_text() in lock:
+    print("  × Failed to download `numpy==2.3.5`\n  operation timed out", file=sys.stderr)
+    sys.exit(1)
 if os.environ.get("FIXTURE_FAIL"):
     print("fixture download failed", file=sys.stderr)
     sys.exit(2)
 python = pathlib.Path(os.environ["UV_PROJECT_ENVIRONMENT"]) / "bin/python"
 python.parent.mkdir(parents=True, exist_ok=True)
+# The interpreter of a real environment is a link: writing through it would replace the
+# Python this test runs with.
+python.unlink(missing_ok=True)
 # Setup runs a dependency probe and, for vLLM, a separate drafter conversion.
 python.write_text(
     f"#!{sys.executable}\n"
@@ -129,7 +148,10 @@ class RuntimeInstallTest(unittest.TestCase):
             FIXTURE_ROOT=str(self.root),
             XDG_CONFIG_HOME=str(self.root / "config"),
             XDG_DATA_HOME=str(self.root / "data"),
+            # Nothing is asked which source answers best.
+            ACEMUSIC_DOWNLOAD_SOURCE="official",
         )
+        self.env.pop("UV_PYTHON_INSTALL_MIRROR", None)
 
         # Exercise native selection even when the test runner has its own override.
         self.env.pop("ACEMUSIC_PYTHON", None)
@@ -165,6 +187,72 @@ class RuntimeInstallTest(unittest.TestCase):
         self.assertEqual(json.loads(again), result)
         self.assertEqual(len(self.calls()), 1)
         self.assertEqual(keep.read_bytes(), b"existing song")
+
+    def earlier_version(self, change=lambda lock: lock):
+        """The environment an update finds: this version's packages under an earlier version."""
+        name = "ab" * 32
+        folder = self.root / "runtime" / name
+        project = folder / "project"
+        project.mkdir(parents=True)
+        for file in ("uv.lock", "pyproject.toml"):
+            text = (ROOT / file).read_text(encoding="utf-8")
+            current = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
+            text = text.replace(f'name = "acemusic"\nversion = "{current}"', 'name = "acemusic"\nversion = "0.0.1"')
+            (project / file).write_text(change(text) if file == "uv.lock" else text, encoding="utf-8")
+        venv = folder / "venv"
+        subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(venv)], check=True)
+        packages = next(venv.glob("lib/python*/site-packages"))
+        # What setup checks, plus one package that a .pth file adds, as editable installs do.
+        for package in (
+            "numpy", "scipy", "soundfile", "transformers", "loguru", "yaml", "torch", "vllm", "mlx", "mlx_lm", "mlx_dspark",
+            "pypinyin", "tiktoken",
+        ):  # fmt: skip
+            (packages / package).mkdir()
+            (packages / package / "__init__.py").write_text(
+                "from unittest.mock import MagicMock\n"
+                "def __getattr__(name):\n"
+                "    if name.startswith('__'):\n"
+                "        raise AttributeError(name)\n"
+                "    return MagicMock()\n"
+            )
+        (packages / "acemusic").mkdir()
+        (packages / "acemusic/__init__.py").write_text("raise RuntimeError('the code of the earlier version')")
+        (folder / "ready").write_text(name)
+        return folder
+
+    def test_an_update_uses_the_packages_that_are_installed(self):
+        earlier = self.earlier_version()
+        before = sorted(str(p) for p in earlier.rglob("*") if "__pycache__" not in str(p))
+        stdout, stderr = self.complete(self.command())
+        python = json.loads(stdout)["python"]
+        self.assertIn("nothing to install", stderr)
+        self.assertEqual([call["args"][0] for call in self.calls()], ["venv"])
+        self.assertNotIn(earlier.name, python)
+        code = "import acemusic, numpy, importlib.metadata as m; print(acemusic.__file__, numpy.__file__, m.version('acemusic'), sep='\\n')"
+        found = subprocess.run([python, "-I", "-c", code], capture_output=True, text=True, check=True).stdout.split("\n")
+        self.assertNotIn(earlier.name, found[0])
+        self.assertIn(earlier.name, found[1])
+        self.assertNotEqual(found[2], "0.0.1")
+        self.assertEqual(before, sorted(str(p) for p in earlier.rglob("*") if "__pycache__" not in str(p)))
+        # Ready from now on, and no longer once the packages it uses are gone.
+        self.complete(self.command())
+        self.assertEqual(len(self.calls()), 1)
+        shutil.rmtree(earlier)
+        self.complete(self.command())
+        self.assertEqual(self.calls()[-1]["args"][0], "sync")
+
+    def test_other_packages_are_installed(self):
+        self.earlier_version(lambda lock: lock.replace('name = "numpy"', 'name = "numpy-other"', 1))
+        self.complete(self.command())
+        self.assertEqual([call["args"][0] for call in self.calls()], ["sync"])
+
+    def test_packages_that_cannot_be_shared_are_installed(self):
+        earlier = self.earlier_version()
+        shutil.rmtree(next(earlier.glob("venv/lib/python*/site-packages")) / "transformers")
+        stdout, stderr = self.complete(self.command())
+        self.assertIn("Installing the packages again", stderr)
+        self.assertEqual([call["args"][0] for call in self.calls()], ["venv", "sync"])
+        self.assertTrue(json.loads(stdout)["ready"])
 
     def test_native_cli_ignores_unrelated_sibling_python(self):
         directory = self.root / "native bin"
@@ -439,6 +527,37 @@ class RuntimeInstallTest(unittest.TestCase):
         self.assertNotIn("--locked", calls[0]["args"])
         self.assertTrue(calls[0]["env"]["UV_PROJECT_ENVIRONMENT"].startswith(str(self.root)))
 
+    def places(self):
+        return [json.loads(line) for line in (self.root / "places.jsonl").read_text().splitlines()]
+
+    def published_lock(self):
+        """What setup leaves is what was published: a later version compares it with its own."""
+        lock, = (self.root / "runtime").rglob("project/uv.lock")
+        self.assertEqual(lock.read_text(encoding="utf-8"), (ROOT / "uv.lock").read_text(encoding="utf-8"))
+
+    def test_packages_come_from_a_mirror_and_from_the_next_one_when_it_fails(self):
+        (self.root / "unreachable").write_text("mirrors.aliyun.com")
+        _, stderr = self.complete(self.command(ACEMUSIC_DOWNLOAD_SOURCE="mirror"))
+        first, second = self.places()
+        self.assertEqual(first[:3], [False, True, False])
+        self.assertEqual(second[:3], [False, False, True])
+        python = "/https://github.com/astral-sh/python-build-standalone/releases/download"
+        self.assertEqual(first[3], "https://gh-proxy.com" + python)
+        self.assertEqual(second[3], "https://ghproxy.net" + python)
+        self.assertIn("trying another source", stderr)
+        self.published_lock()
+
+    def test_the_official_sources_are_the_only_ones_when_chosen(self):
+        (self.root / "unreachable").write_text("files.pythonhosted.org")
+        self.complete(self.command(), success=False)
+        self.assertEqual(self.places(), [[True, False, False, ""]])
+        self.published_lock()
+
+    def test_a_failure_of_another_kind_is_not_tried_elsewhere(self):
+        self.complete(self.command(ACEMUSIC_DOWNLOAD_SOURCE="mirror", FIXTURE_FAIL="1"), success=False)
+        self.assertEqual(len(self.places()), 1)
+        self.published_lock()
+
     def test_python_preference_in_the_shell_does_not_stop_setup(self):
         # uv's documented setting; any value conflicts with --managed-python.
         stdout, _ = self.complete(self.command(UV_PYTHON_PREFERENCE="only-managed"))
@@ -446,6 +565,24 @@ class RuntimeInstallTest(unittest.TestCase):
         calls = self.calls()
         self.assertIn("--managed-python", calls[0]["args"])
         self.assertNotIn("UV_PYTHON_PREFERENCE", calls[0]["env"])
+
+    def test_downloads_go_to_a_runtime_folder_that_was_chosen(self):
+        # The fixture chooses the runtime folder; its downloads stay on the same drive.
+        self.env.pop("UV_CACHE_DIR", None)
+        stdout, _ = self.complete(self.command())
+        self.assertTrue(json.loads(stdout)["ready"])
+        calls = self.calls()
+        self.assertEqual(
+            Path(calls[0]["env"]["UV_CACHE_DIR"]),
+            self.root / "runtime" / "cache",
+        )
+
+    def test_uv_cache_respects_explicit_override(self):
+        custom_cache = str(self.root / "custom-uv-cache")
+        stdout, _ = self.complete(self.command(UV_CACHE_DIR=custom_cache))
+        self.assertTrue(json.loads(stdout)["ready"])
+        calls = self.calls()
+        self.assertEqual(calls[0]["env"]["UV_CACHE_DIR"], custom_cache)
 
 
 if __name__ == "__main__":

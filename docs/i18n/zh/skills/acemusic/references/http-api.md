@@ -16,6 +16,7 @@
 - [曲库](#library)
 - [翻唱](#covers)
 - [分轨](#stems)
+- [剪辑项目](#projects)
 
 <a id="service"></a>
 
@@ -34,8 +35,9 @@
 | `GET /api/launch` | 检测到的硬件、为它推荐的配置，以及本次启动实际应用的配置 |
 | `GET /api/logs?errors=1` | `lines`（`text`、`error`）：服务日志的末尾，已去掉用户名、文件夹和密钥，加 `errors=1` 只返回报错的行；`system`：系统信息；日志输出到终端时 `available` 为 false |
 | `GET /api/logs/export` | 更完整的日志，合成一个文本文件，处理方式相同 |
-| `GET /api/desktop` | `close_to_tray`：关闭桌面窗口时的行为 |
-| `POST /api/desktop` `{"close_to_tray": BOOL}` | 将该选项保存到设置文件；不会重启服务 |
+| `GET /api/downloads`、`POST /api/downloads` `{"source": NAME}` | 下载源：`auto`、`official` 或 `mirror` |
+| `GET /api/desktop` | `minimized`：桌面窗口收起后显示什么（`pet`、`player` 或 `none`）；`pet`：这台电脑的桌宠，没有时为 null |
+| `POST /api/desktop` `{"minimized": NAME}` 或 `{"pet": {"id", "shiny", "look"}}` | 保存该选项，或保存抽到的桌宠（最多三只）；不会重启服务 |
 | `GET /api/update` | `current`（当前版本）、`auto`（启动时检查）、`skipped`（用户跳过的版本，或 null）、`checked`（服务启动后是否查询过）；查询过后还有 `latest`、`available`、`url`（发布页面）、`notes` 和 `error`。不会访问网络 |
 | `POST /api/update` `{"auto": BOOL, "skip": VERSION \| null, "check": true}` | 将 `auto` 和 `skip` 保存到设置文件；传入 `check: true` 时向 GitHub 查询最新发布版本（先读发布中的 `latest.json`，没有则用 latest-release API），并返回新的状态 |
 | `POST /api/model/initialize` `{"weight_bits": 4 \| 8 \| 16}` | 以另一种精度重新加载语言模型（仅限 MLX 后端；202）；下次启动时沿用 |
@@ -79,7 +81,7 @@
 | `score_octaves` | −2 到 2：跟随 `score` 之前，先把其中的人声旋律移动若干个八度 |
 | `score_semitones` | −12 到 12：跟随 `score` 之前，先把整份乐谱移到另一个调 |
 | `reference_id` | 仅 ACE-Step 1.5，曲库里已完成且有音频的歌曲完整 ID |
-| `bpm`, `keyscale`, `timesignature` | 替换构思中的对应值（`keyscale` 如 `B♭ major`，`timesignature` 如 `3/4`，或每小节的拍数），模型写的乐谱头也用同样的值 |
+| `bpm`, `keyscale`, `timesignature` | 替换构思中的对应值（`keyscale` 如 `B♭ major`，`timesignature` 如 `3/4`，或每小节的拍数），模型写的乐谱头也用同样的值。自带 `score` 时，乐谱会改成给定的 `bpm` |
 | `language` | 构思中的演唱语言，一个语言代码，如 `en` |
 | `plan_caption` | 替换构思中的描述（最多 2048 个字符）；音乐 token 和 DiT 都会按它生成。占位符（`N/A`）和模型标记会被拒绝。 |
 | `plan_caption_prompt` | `true`：构思之后的阶段读取 `plan_caption`，不再读取 `caption`。需要同时提供 `plan_caption`；描述、歌词和标题合计不得超过 4096 个字符。默认为 `false`。 |
@@ -107,6 +109,8 @@
 | `GET /api/pictures` | `models`（`id`、`name`、`license`、`size`、`download`：还需下载的字节数、`installed`）、`problems`（用不了的自定义配方及原因）、`styles`、选中的 `model`、带进度的 `install`、已安装的引擎版本 `versions`、正在使用的 `version` 和推荐的 `recommended_version`、`supported`，没有可用引擎时还有原因 `reason` |
 | `GET /api/pictures/versions` | 适合这台电脑的最新引擎版本：`version`、`published`、`size`、`installed`。会访问 GitHub |
 | `POST /api/pictures` `{"install": ID}`, `{"install_version": VERSION}`, `{"cancel": true}`, `{"model": ID}`, `{"version": VERSION}` | 下载模型或引擎版本、停止下载，或选择已安装的 |
+| `GET /api/encoder` | 上传歌曲所用的音频编码器：`installed`、`download`（还需下载的字节数）和 `install`，即下载任务的 `status`（`running`、`complete`、`cancelled` 或 `failed`）、`error`、`bytes` 和 `bytes_done` |
+| `POST /api/encoder` `{"install": true}`, `{"cancel": true}` | 开始或停止这个下载，期间服务照常工作 |
 | `GET /api/sessions/{id}/pictures` | 歌曲的 `pictures`（新的在前）、`used`、建议 `suggestion`（`style`、`scene`）和 `status`：`idle`、`waiting` 或 `drawing`，并附 `done`、`total` 和 `progress`。`error` 说明上一次画图失败的原因。`?turn=N` 换一个画面建议 |
 | `POST /api/sessions/{id}/pictures` `{"style", "scene", "count", "shape", "model", "seed"}` | 开始画图。所有字段都可省略；`count` 为 1 到 8，`shape` 为 `square`、`wide` 或 `tall` |
 | `POST /api/sessions/{id}/pictures/{name}/use`, `/delete` | 把一张图用作封面，或删除它 |
@@ -120,6 +124,8 @@
 | `POST /api/sessions/{id}/video/media?file=NAME&at=N` | 添加视频里要用的图片或视频，和视频本身一样分段发送；`finish=N` 表示完成，`cancel=1` 放弃，`remove=1` 删除 |
 | `GET /api/sessions/{id}/video/media` | 已添加的文件；带 `?file=NAME` 时返回其中一个 |
 | `GET /api/assistants` | 这台电脑上找到的助手：`id`、`name`、`connected`。`POST {"id": "claude", "connect": true}` 为它装上 skill，`false` 则拿掉 |
+| `GET /api/language` | 这台电脑上的语言模型：`servers` 及其 `models`、选中的 `chosen`、可下载的写词模型 `library`、正在进行的下载 `pull`。`POST {"server", "model"}` 选择模型，`{"address"}` 添加兼容 OpenAI 接口的服务，`{"pull"}` 按 ID 下载 `library` 里的模型，`{"stop": true}` 停止下载 |
+| `GET /api/assistant?place=` | 与页面自带助手的对话：`state`、`messages`、`draft`、`error`、`revision`。`place` 留空是主页面，填项目 ID 是剪辑，`write` 是写歌表单；带 `since=REVISION` 时，没有新内容就只返回状态。`POST {"place", "text"}` 说一句话，`{"agree"}` 回答付费询问，`{"stop": true}` 停止，`{"clear": true}` 清空。`place` 为 `write` 时，`want` 可以是 `caption`、`description`（英文描述）或 `lyrics`；不写 `want` 时，回复依次是描述、一行 `---` 和歌词。`caption`、`lyrics`、`instrumental` 说明表单里现有的内容 |
 
 歌曲的 `status` 为 `created`、`queued`、`running`、`pausing`、`paused`、`stopped`、`complete` 或 `failed`。
 
@@ -195,3 +201,31 @@
 | `POST /api/sessions/{id}/stems/{name}/score` `{}` | 用 SheetSage2 识别该分轨并保存结果：`abc`、`notes`（`[start, end, MIDI pitch]`，单位为秒）、`transcribe_seconds` |
 
 向 `/api/sessions` 提交前，先查询 `GET /api/info`。ACE-Step 1.5 使用 `reference_id`，省略 `score` 和 `abc`；服务会读取原曲并推断时长。Flash 和 YuE2 传入原曲的 `score` 和 `duration`（YuE2 须为整数秒，最多 360）。ACE-Step 1.0 不支持翻唱。
+
+<a id="projects"></a>
+
+## 剪辑项目
+
+[剪辑](../../../docs/APP.md#the-editor)页面里的项目。`ops` 里的时间以秒为单位，`project` 里的时间是 48 kHz 的采样数。修改项目时，用 `by` 写明是谁。
+
+| 请求 | 结果 |
+| --- | --- |
+| `GET /api/projects` | 所有项目，最近修改的在前：`id`、`name`、`revision`、`updated`、`width`、`height`、`length`（采样数）、`clips`（片段数量）、`film`（它是哪首歌的音乐视频） |
+| `POST /api/projects` `{"project", "film"}` | 用完整的项目内容新建一个项目。返回 `id`、`revision` 和 `project` |
+| `GET /api/projects/{id}` | `project`（含轨道和片段）以及 `revision` |
+| `GET /api/projects/{id}/outline` | 给 agent 看的简要内容：轨道、片段和 `length`（秒）、`files`、`revision`、正在工作的 `agents` 以及 `making` |
+| `POST /api/projects/{id}/edits` `{"ops", "by", "note", "base", "doing", "dry_run", "request"}` | 所有操作要么全部完成，要么都不做。`base` 是做决定时看到的版本；`dry_run` 不做任何修改；同一个 `request` 发送两次只执行一次。返回 `revision`、`changed`、`removed`、`made` 和 `notes`。如果别人在这之后改过同一个片段，返回 409，并带有 `conflicts` 和 `now` |
+| `POST /api/projects/{id}` `{"base", "by", "note", "set", "tracks", "order", "clips"}` | 页面发送的内容：新的和有变化的轨道与片段，按 ID 列出，已删除的写 `null`。冲突时同样返回 409 和 `conflicts` |
+| `POST /api/projects/{id}/undo` `{"by", "revision"}` | 撤销 `by` 的最近一次修改，或 `revision` 指定的那一次 |
+| `GET /api/projects/{id}/changes?since=N` | 版本 N 之后的 `changes`，每条都有 `by` 和 `note`；另有 `revision`、`agents`、`making` |
+| `POST /api/projects/{id}/agents` `{"by", "doing"}` | 说明谁在工作、在做什么；`doing` 为空表示离开。`GET` 列出所有人 |
+| `GET /api/projects/{id}/make` | 这里能生成什么（`speech`、`sound`、`music`、`picture`、`video` 及各自的模型），以及 `jobs` |
+| `POST /api/projects/{id}/make` `{"items", "by", "paid"}` | 生成 1 到 40 个片段并放到各自的位置。立即返回 `clips`（ID），进度看 `making`。没有 `paid` 时拒绝使用在线模型。`{"cancel": CLIP}` 停止其中一个 |
+| `GET /api/projects/{id}/look?at=1,2.5` | 把影片的若干帧放进一张 JPEG：`at` 指定时间（最多 48 个），或在 `from` 与 `to` 之间取 `count` 帧；`width` 是每一帧的宽度 |
+| `POST /api/projects/{id}/export` `{"quality", "from", "to"}` | 写出影片；`quality` 为 720、1080 或 2160。`GET` 返回进度：`done`（0 到 1）、`finished`（字节数）或 `error` |
+| `GET /api/projects/{id}/film` | 导出的 MP4 |
+| `POST /api/projects/{id}/media?file=NAME&at=N` | 分段保存一个文件，每段最大 16 MiB；`finish=N` 表示完成。NAME 是 32 位十六进制数字加文件扩展名。`GET` 返回这个文件 |
+| `POST /api/projects/{id}/files` `{"file", "name"}` | 把保存好的文件加入项目，`name` 是它原来的名字。`GET` 列出所有文件 |
+| `POST /api/projects/{id}/delete` `{}` | 删除项目及其文件 |
+
+`edits` 的操作和 `make` 的字段见 [Agent Skill](../guide.md#edit-a-film-on-many-tracks)。`look`、`export` 以及添加视频或声音，需要服务所在的电脑装有 Chrome、Edge、Chromium 或 Brave。

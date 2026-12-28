@@ -109,7 +109,7 @@
       <div class="body">
         <h1 data-text="models.title"></h1>
         <p class="lead" data-text="models.explain"></p>
-        <div class="card online">
+        <div class="card online" id="online-card" hidden>
           <img src="acemusic-api.png" alt="" width="44" height="44">
           <div><h2 data-text="online.title"></h2><p class="dim" data-text="online.text"></p></div>
           <button id="online-start" type="button" class="secondary" data-text="online.start"></button>
@@ -229,7 +229,7 @@
               </button>
               <div id="catalog-facets" class="facets" hidden></div>
               <div id="catalog-active" class="active-filters"></div>
-              <p id="sd-unsupported" class="hint warning" hidden></p>
+              <p id="beside-unsupported" class="hint warning" hidden></p>
               <div id="cpp-grid" class="package-grid"></div>
               <p id="catalog-empty" class="hint" data-text="models.empty" hidden></p>
               <p id="catalog-note" class="hint"></p>
@@ -256,8 +256,9 @@
           <p id="download-text" class="dim"></p>
           <div id="download-choices">
             <div class="pills" id="source-choices">
-              <label class="pill"><input type="radio" name="source" value="huggingface"><span>Hugging Face</span></label>
-              <label class="pill"><input type="radio" name="source" value="modelscope"><span data-text="download.modelscope"></span></label>
+              <label class="pill"><input type="radio" name="source" value="auto"><span data-text="download.source.auto"></span></label>
+              <label class="pill"><input type="radio" name="source" value="official"><span data-text="download.source.official"></span></label>
+              <label class="pill"><input type="radio" name="source" value="mirror"><span data-text="download.source.mirror"></span></label>
             </div>
             <div class="path-row" id="token-row" hidden>
               <input dir="ltr" id="token" type="password" spellcheck="false" autocomplete="off">

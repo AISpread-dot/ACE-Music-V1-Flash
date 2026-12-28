@@ -29,7 +29,7 @@ function element() {
 
 function page(api) {
   const elements = new Map();
-  const ctx = vm.createContext({
+  const ctx = vm.createContext({ mini: null,
     knownLength() {},
     api, epoch: 1, active: { id: 'A', status: 'paused' }, modelReady: true,
     autoplay: false, reference: null, versions: new Map(),
@@ -63,6 +63,117 @@ function page(api) {
 
 const json = data => ({ json: async () => data });
 const status = (seq, status) => ({ event: 'status', seq, status });
+
+test('an editor link to a missing song clears only its own hash', async () => {
+  const ctx = page();
+  const id = 'b'.repeat(32), current = ctx.active, problems = [], opened = [];
+  const location = new URL('https://example.org/?client=desktop&session=' + current.id);
+  const original = location.href, state = { row: 2 };
+  const missing = { ok: false, status: 404, ...json({ error: 'unknown session or range' }) };
+  const found = { ok: true, ...json({ id }) };
+  Object.assign(ctx, {
+    URL, location, window: { history: { state, replaceState(saved, _, url) {
+      assert.equal(saved, state);
+      location.href = url.href;
+    } } },
+    rendered: new Map(), visuals: null, unloaded: () => false, notePageVersion() {},
+    showProblem: message => problems.push(message),
+    openStems: song => opened.push(['studio', song.id]),
+    openVisuals: song => opened.push(['video', song.id]),
+  });
+  vm.runInContext([
+    section('let fault=', 'function secureAudioNotice('),
+    section('async function api(', 'let answered='),
+    section('function songGone(', 'async function playSong('),
+    section('async function openStudioFromAddress(', 'window.addEventListener("hashchange"'),
+  ].join('\n'), ctx);
+
+  for (const page of ['studio', 'video']) {
+    location.hash = `#${page}=${id}`;
+    ctx.fetch = async () => found;
+    await ctx.openStudioFromAddress();
+    assert.equal(location.hash, `#${page}=${id}`);
+    ctx.versions.set(id, { song: { title: page } });
+    ctx.fetch = async () => missing;
+    await ctx.openStudioFromAddress();
+    assert.equal(location.href, original);
+    assert.equal(ctx.active, current);
+    assert.equal(ctx.versions.has(id), false);
+    assert.equal(ctx.$('notice').textContent, page);
+  }
+  assert.deepEqual(opened, [['studio', id], ['video', id]]);
+
+  let release;
+  location.hash = '#studio=' + id;
+  ctx.fetch = () => new Promise(resolve => { release = resolve; });
+  const pending = ctx.openStudioFromAddress();
+  location.hash = '#video=' + id;
+  release(missing);
+  await pending;
+  assert.equal(location.hash, '#video=' + id);
+  assert.equal(vm.runInContext('fault', ctx), '');
+  assert.deepEqual(problems, []);
+
+  ctx.fetch = async () => ({ ok: false, status: 500, ...json({ error: 'offline' }) });
+  await ctx.openStudioFromAddress();
+  ctx.fetch = async path => path === '/api/sessions/' + id ? found : missing;
+  ctx.openVisuals = () => ctx.api('/editor');
+  await ctx.openStudioFromAddress();
+  assert.deepEqual(problems, ['offline', 'unknown session or range']);
+  assert.equal(location.hash, '#video=' + id);
+});
+
+test('only correctable session inputs stay under Generate when the form is visible', async () => {
+  const ctx = page();
+  const form = ctx.$('form'), notice = ctx.$('notice'), problems = [];
+  const missing = 'caption is required and combined text must fit 4096 characters';
+  const long = 'The description and lyrics must fit 4096 characters together';
+  const caption = { value: '   ' };
+  form.elements = { caption, duration: { validity: {} }, max_duration: { validity: {} } };
+  form.reportValidity = () => true;
+  let dialog = null, scrolls = 0;
+  notice.checkVisibility = () => true;
+  notice.scrollIntoView = () => { scrolls++; };
+  Object.assign(ctx, {
+    document: { querySelector(selector) { assert.equal(selector, 'dialog[open]'); return dialog; } },
+    performance, workspace: '', needsKey: false, preparingClips: false,
+    leaveSpinSongs() {}, wholeSongModel: () => false, formReady: () => true, songWords: null, formRequest: () => ({ caption: caption.value }),
+    unloaded: () => false, notePageVersion() {}, serverText: message => 'translated: ' + message,
+    showProblem: message => problems.push(message),
+  });
+  vm.runInContext([
+    section('let fault=', 'function secureAudioNotice('),
+    section('function showGenerate(', 'let autoplay='),
+    section('async function api(', 'let answered='),
+    section('async function startSong(', '// Songs per run:'),
+  ].join('\n'), ctx);
+
+  async function submit(status, message) {
+    ctx.fetch = async () => ({ ok: false, status, ...json({ error: message }) });
+    await ctx.startSong();
+    assert.equal(ctx.$('generate').disabled, false);
+    assert.equal(ctx.$('plan-preview').disabled, false);
+  }
+  for (const [input, message] of [['   ', missing], ['x'.repeat(4097), long]]) {
+    caption.value = input;
+    await submit(400, message);
+    assert.equal(notice.textContent, 'translated: ' + message);
+    assert.equal(caption.value, input);
+  }
+  assert.deepEqual(problems, []);
+  await submit(400, 'Other refusal');
+  assert.equal(notice.textContent, '');
+  await submit(500, long);
+  dialog = {};
+  await submit(400, missing);
+  dialog = null;
+  notice.checkVisibility = () => false;
+  await submit(400, long);
+  delete notice.checkVisibility;
+  await submit(400, missing);
+  assert.equal(scrolls, 2);
+  assert.deepEqual(problems, ['Other refusal', long, missing, long, missing].map(message => 'translated: ' + message));
+});
 
 test('a finished song stays deletable across pages while its PCM is still loading', async () => {
   let release;
@@ -336,15 +447,16 @@ test('a pasted score becomes the reference and is kept for the same model only',
     return elements.get(id);
   };
   $('form').elements = { yue2_cot: { value: '' }, lyrics: { value: '' } };
-  const ctx = vm.createContext({
-    $, t: key => key, serverText: String, applyStatic() {}, showGenerate() {}, showOutput() {}, wholeSongModel: () => false,
-    store: (key, value) => saved.set(key, value), stored: key => saved.get(key),
+  const ctx = vm.createContext({ mini: null,
+    $, t: key => key, serverText: String, showSources() {}, showGenerate() {}, showOutput() {}, wholeSongModel: () => false,
+    sourceClips: { voice: {} }, store: (key, value) => saved.set(key, value), stored: key => saved.get(key),
     localStorage: { removeItem: key => saved.delete(key) },
     // Flash reports no model name; a score is anything with a K: line here.
     inspectABC: source => (/^K:/m.test(source) ? { bars: 2, limit: 8.004 } : null),
     reference: null, lastInfo: {},
   });
-  vm.runInContext(section('function showReference()', '$("reference-clear").onclick'), ctx);
+  vm.runInContext(section('/** Quarter notes per minute', '// Uploads have no generated plan') +
+    section('function showSpeed()', '// Choose a file instead of dragging'), ctx);
   $('abc-paste').value = 'no score here';
   $('abc-paste-use').onclick();
   assert.equal($('abc-paste-error').textContent, 'score.unparsed');
@@ -358,6 +470,8 @@ test('a pasted score becomes the reference and is kept for the same model only',
   assert.equal(ctx.reference.seconds, 8);
   assert.equal(ctx.reference.id, null);
   assert.equal(JSON.parse(saved.get('reference')).model, 'flash');
+  // A cover sings the score: a singer chosen before it gives way.
+  assert.equal(ctx.sourceClips.voice, null);
   // A reload brings it back for Flash, not for a model that covers audio or another one.
   assert.equal(ctx.savedReference(undefined).abc, 'X:1\nK:C\nCDEF|GABc|');
   assert.equal(ctx.savedReference('ace-step-1.5'), null);
@@ -547,7 +661,7 @@ test('a file dropped on the page is imported like one chosen with the button', a
       return elements.get(id);
     },
     window: { addEventListener(type, fn) { listeners[type] = fn; } },
-    SONG_TYPE: 'application/x-ace-song', t: key => key, error: message => notices.push(message),
+    SONG_TYPE: 'application/x-ace-song', t: key => key, error: message => notices.push(message), notice: message => notices.push(message),
     wholeSongModel: () => false, showReference() {}, fillSampling() {},
     applyGenerationInputs: options => applied.push(options.caption),
     reference: { id: 'song' }, samplingDefaults: null, lastInfo: null,
@@ -599,101 +713,109 @@ test('a file dropped on the page is imported like one chosen with the button', a
   assert.deepEqual(applied, ['Dropped', 'Chosen']);
 });
 
-test('the reference slot uploads a chosen audio file for browsers without drag & drop', async () => {
-  const elements = new Map();
+// What the drops land on: `kind` is that of the card or of the entry in the bar, if any.
+function sourcesPage(listeners) {
+  const ctx = page(), taken = [];
+  Object.assign(ctx.$('sources'), { addEventListener: (type, fn) => { listeners[type] = fn; }, querySelectorAll: () => [] });
+  Object.assign(ctx, {
+    SONG_TYPE: 'application/x-ace-song', lastInfo: { model: 'flash' }, sourceClips: {}, notes: [], taken,
+    wholeSongModel: () => ctx.lastInfo.model !== 'flash',
+    sourceNote: text => ctx.notes.push(text), takeSong: (kind, { id, title }) => taken.push([kind, id, title]),
+  });
+  vm.runInContext(section('function sourceOf(', 'function sourceNote(') + section('function scoreCovers(', '// Spin asks for one song') +
+    section('// Choose a file instead of dragging', '// Upload a song into the library.'), ctx);
+  return ctx;
+}
+const place = kind => ({ closest: () => kind ? { dataset: { kind } } : null });
+
+test('a song file is chosen for each use in browsers without drag & drop', async () => {
   const requests = [];
-  const references = [];
   let refreshed = 0;
-  const ctx = vm.createContext({
-    $(id) {
-      if (!elements.has(id)) elements.set(id, { click() { this.clicked = true; } });
-      return elements.get(id);
-    },
+  const ctx = sourcesPage({});
+  Object.assign(ctx, {
     t: (key, values) => key === 'library.uploading' ? `uploading ${values.name}` : key,
-    serverText: String, workspace: 'default', ownWorkspace: () => 'default', loadHistory() { refreshed++; },
-    setReference(song) { references.push(song); },
+    serverText: String, ownWorkspace: () => 'default', loadHistory() { refreshed++; },
     fetch: async (url, init) => {
       requests.push([url, init.headers['X-Filename']]);
       return { ok: true, json: async () => ({ id: 'U1', song: { title: 'My Track' } }) };
     },
   });
-  vm.runInContext(section('$("reference-clear").onclick', '$("reference").addEventListener("dragover"'), ctx);
-
-  ctx.$('reference-upload').onclick();
-  assert.equal(ctx.$('reference-file').clicked, true);
+  const field = ctx.$('source-file');
+  field.click = () => { field.clicked = true; };
+  ctx.chooseFile('style');
+  assert.equal(field.clicked, true);
 
   const input = { files: [{ name: 'track.mp3', type: 'audio/mpeg' }], value: 'track.mp3' };
-  await ctx.$('reference-file').onchange({ target: input });
+  await field.onchange({ target: input });
   assert.deepEqual(requests, [['/api/library/upload', 'track.mp3']]);
   assert.equal(input.value, '');
-  assert.deepEqual(JSON.parse(JSON.stringify(references)), [{ id: 'U1', title: 'My Track' }]);
+  assert.deepEqual(ctx.taken, [['style', 'U1', 'My Track']]);
   assert.equal(refreshed, 1);
-  assert.equal(ctx.$('reference-upload').disabled, false);
 
-  // A refused upload reports the server's reason and leaves the slot empty.
+  // A refused upload reports the server's reason, and the next one is taken.
   ctx.fetch = async () => ({ ok: false, json: async () => ({ error: 'The audio file must be smaller than 300 MB' }) });
-  await ctx.$('reference-file').onchange({ target: { files: [{ name: 'huge.wav', type: '' }], value: '' } });
-  assert.equal(ctx.$('reference-note').textContent, 'The audio file must be smaller than 300 MB');
-  assert.equal(references.length, 1);
-  assert.equal(ctx.$('reference-upload').disabled, false);
+  for (const name of ['huge.wav', 'huge.flac']) await field.onchange({ target: { files: [{ name, type: '' }], value: '' } });
+  assert.deepEqual(ctx.notes, ['uploading track.mp3', 'uploading huge.wav', 'The audio file must be smaller than 300 MB', 'uploading huge.flac', 'The audio file must be smaller than 300 MB']);
+  assert.equal(ctx.taken.length, 1);
 });
 
-test('a WAV dropped on Reference uploads once, leaving library songs and inputs JSON alone', async () => {
-  const ctx = page();
-  const listeners = {}, requests = [], references = [];
-  ctx.$('reference').addEventListener = (type, fn) => { listeners[type] = fn; };
+test('a song or a WAV dropped on a use is taken for it, and covered elsewhere', async () => {
+  const listeners = {}, requests = [], ctx = sourcesPage(listeners);
   Object.assign(ctx, {
-    SONG_TYPE: 'application/x-ace-song', workspace: 'My workspace', ownWorkspace: () => 'My workspace',
-    setReference: song => references.push(song.id),
+    t: key => key, serverText: String, loadHistory() {}, ownWorkspace: () => 'My workspace',
     fetch: async (url, init) => {
       requests.push([url, init.body, init.headers['X-Workspace']]);
-      return {ok:true, json:async () => ({id:'upload'})};
+      return { ok: true, json: async () => ({ id: 'upload' }) };
     },
   });
-  vm.runInContext(section('$("reference-clear").onclick', '// Upload a song into the library.'), ctx);
-  const drop = (file, song = '') => ({
-    dataTransfer: {types: song ? [ctx.SONG_TYPE, 'Files'] : ['Files'], files:[file],
-      getData: type => type === ctx.SONG_TYPE ? song : ''},
-    defaultPrevented:false, preventDefault() { this.defaultPrevented = true; },
+  const drop = (kind, file, song = '') => ({
+    target: place(kind),
+    dataTransfer: { types: song ? [ctx.SONG_TYPE, 'Files'] : ['Files'], files: [file],
+      getData: type => type === ctx.SONG_TYPE ? song : '' },
+    defaultPrevented: false, preventDefault() { this.defaultPrevented = true; },
   });
-  const wav = {name:'Demo.WAV', type:''};
-  const event = drop(wav);
-  listeners.dragover(event);
-  assert.equal(ctx.$('reference').dataset.over, 'true');
-  const audio = drop(wav);
+  const wav = { name: 'Demo.WAV', type: '' };
+  listeners.dragover(drop('', wav));
+  assert.equal(ctx.$('sources').dataset.over, 'true');
+  const audio = drop('voice', wav);
   listeners.drop(audio);
   assert.equal(audio.defaultPrevented, true); // The page must not try to read it as JSON.
-  listeners.drop(drop(wav));
+  assert.equal(ctx.$('sources').dataset.over, undefined);
+  listeners.drop(drop('voice', wav));         // while the first is on its way
   await nextTurn();
   assert.deepEqual(requests, [['/api/library/upload', wav, 'My%20workspace']]);
-  assert.deepEqual(references, ['upload']);
-  const json = drop({name:'inputs.json', type:'application/json'});
+  assert.deepEqual(ctx.taken, [['voice', 'upload', 'Demo.WAV']]);
+  const json = drop('', { name: 'inputs.json', type: 'application/json' });
   listeners.drop(json);
   assert.equal(json.defaultPrevented, false);
-  listeners.drop(drop(wav, JSON.stringify({id:'library'})));
-  assert.deepEqual(references, ['upload', 'library']);
+  const song = JSON.stringify({ id: 'library', title: 'Song', seconds: 3 });
+  listeners.drop(drop('style', wav, song));
+  listeners.drop(drop('', wav, song));
+  assert.deepEqual(ctx.taken.slice(1), [['style', 'library', 'Song'], ['cover', 'library', 'Song']]);
   assert.equal(requests.length, 1);
+  // A singer cannot follow a given score, and the models without clips only cover.
+  ctx.reference = { id: 'library' };
+  listeners.drop(drop('voice', wav, song));
+  Object.assign(ctx, { reference: null, lastInfo: { model: 'ace-step-1.5' } });
+  listeners.drop(drop('style', wav, song));
+  assert.equal(ctx.taken.length, 3);
 });
 
-test('Reference takes a dropped score and audio, and leaves inputs JSON to the page importer', async () => {
-  const ctx = page();
-  const slot = {}, window = {}, uploads = [], scores = [], imported = [];
-  ctx.$('reference').addEventListener = (type, fn) => { slot[type] = fn; };
+test('a dropped score is covered, and inputs JSON is left to the page importer', async () => {
+  const slot = {}, window = {}, uploads = [], scores = [], imported = [], ctx = sourcesPage(slot);
   Object.assign(ctx, {
-    SONG_TYPE: 'application/x-ace-song', lastInfo: { model: 'flash' },
     window: { addEventListener(type, fn) { window[type] = fn; } },
     importGenerationInputs: file => imported.push(file.name),
   });
-  vm.runInContext(section('function scoreCovers(', '// The reference kept from the last visit') +
-    section('$("reference-clear").onclick', '// Upload a song into the library.') +
-    section('window.addEventListener("dragover"', 'function changeState('), ctx);
+  vm.runInContext(section('window.addEventListener("dragover"', 'function changeState('), ctx);
   Object.assign(ctx, {
-    uploadReference: file => uploads.push(file.name),
+    uploadSource: (kind, file) => uploads.push([kind, file.name]),
     useScore: (source, title) => scores.push([source, title]),
   });
   // The browser runs the slot's listener first, then the page's.
   const drop = async file => {
     const event = {
+      target: place('cover'),
       dataTransfer: { types: ['Files'], files: [file], getData: () => '' },
       defaultPrevented: false, preventDefault() { this.defaultPrevented = true; },
     };
@@ -709,10 +831,10 @@ test('Reference takes a dropped score and audio, and leaves inputs JSON to the p
   assert.equal(await drop({ name: 'song.opus', type: '' }), true);
   assert.equal(await drop(text('inputs.json', '{}', 'application/json')), true);
   assert.deepEqual(scores, [['X:1\nK:C\nCDEF|', 'Tune']]);
-  assert.deepEqual(uploads, ['Demo.wav', 'song.opus']);
+  assert.deepEqual(uploads, [['cover', 'Demo.wav'], ['cover', 'song.opus']]);
   assert.deepEqual(imported, ['inputs.json']);
   const html = fs.readFileSync(path.resolve(__dirname, '../../web/index.html'), 'utf8');
-  for (const id of ['reference-file', 'upload-file']) {
+  for (const id of ['source-file', 'upload-file']) {
     const accept = html.match(new RegExp(`id="${id}"[^>]*accept="([^"]*)"`));
     assert.ok(accept && accept[1].split(',').includes('.opus'), id);
   }
@@ -892,6 +1014,21 @@ test('a library row shows the song\'s comment under its facts', async () => {
     return open.children.find(child => child.className === 'song-note')?.textContent;
   });
   assert.deepEqual(notes, ['Keep the bridge', undefined]);
+});
+
+test('the speed slider says the tempo of the score and the new one', () => {
+  const fields = new Map(), $ = id => { if (!fields.has(id)) fields.set(id, { value: '100' }); return fields.get(id); };
+  const ctx = vm.createContext({ mini: null, $, reference: { abc: 'X:1\nQ:1/8=240\nK:C\n' } });
+  vm.runInContext(section('/** Quarter notes per minute', '// Uploads have no generated plan') +
+    section('function showSpeed()', '// The song that is covered'), ctx);
+  ctx.showSpeed();
+  assert.equal($('reference-speed-text').textContent, '100% · 120 BPM');
+  $('reference-speed').value = '125';
+  $('reference-speed').oninput();
+  assert.equal($('reference-speed-text').textContent, '125% · 120 → 150 BPM');
+  ctx.reference = { abc: 'X:1\nK:C\n' };
+  ctx.showSpeed();
+  assert.equal($('reference-speed-row').hidden, true);
 });
 
 test('pictures and films stand in the library beside the songs, without a player or a selection of their own', async () => {
