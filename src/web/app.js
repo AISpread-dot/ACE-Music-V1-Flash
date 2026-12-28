@@ -77,13 +77,14 @@ const VOCAL_LANGUAGES = [
   ["zh", "Chinese"],
 ];
 {
-  const select=$("form")?.elements.namedItem("language");
-  if(select) {
+  const field=$("form")?.elements.namedItem("language");
+  const list=$("vocal-languages")||(field?.tagName==="SELECT"?field:null);
+  if(list) {
     for(const [code,name] of [...VOCAL_LANGUAGES].sort((a,b)=>a[1].localeCompare(b[1],"en"))) {
       const option=document.createElement("option");
       option.value=code;
       option.textContent=`${name} (${code})`;
-      select.append(option);
+      list.append(option);
     }
   }
 }
@@ -4039,12 +4040,13 @@ function showSources() {
 }
 function showSourceCard(card,kind,song) {
   const cover=card.querySelector("img"), use=card.querySelector("select"), {length=song.seconds,uploaded}=song.card||{};
-  const waiting=kind==="cover"&&!song.abc&&!song.direct;
+  const waiting=kind==="cover"&&!song.abc&&!song.direct&&!song.styleOnly;
   cover.hidden=!song.card?.cover;
   if(song.card?.cover) cover.src=song.card.cover;
   cover.onerror=()=>{ cover.hidden=true; };
   card.querySelector("b").textContent=song.title||song.id?.slice(0,8)||"";
   card.querySelector("small").textContent=waiting ? t("cover.transcribing") :
+    kind==="cover"&&song.styleOnly ? [t("cover.strength.style.short"),length&&clock(length)].filter(Boolean).join(" · ") :
     [song.id&&t(uploaded?"library.uploaded":"history.title"),length&&clock(length)].filter(Boolean).join(" · ");
   use.value=kind;
   use.title=t(`source.${kind}.about`);
@@ -4318,12 +4320,12 @@ async function bringReferenceInputs(selected, includeCaption=false) {
   const needLyrics=Boolean(lyrics)&&!lyrics.disabled&&!lyrics.value.trim();
   const needCaption=Boolean(caption)&&includeCaption&&!caption.value.trim();
   const needSeconds=includeCaption&&!(selected.seconds>0);
-  if(!needLyrics&&!needCaption&&!needSeconds) return;
   const details=await api(`/api/sessions/${selected.id}`).then((response)=>response.json()).catch(()=>null);
-  if(reference!==selected||!details?.options) return;
+  if(reference!==selected||!details?.options) return details;
   if(needLyrics&&!lyrics.disabled&&!lyrics.value.trim()&&details.options.lyrics) lyrics.value=details.options.lyrics;
   if(needCaption&&!caption.value.trim()&&details.options.caption) caption.value=details.options.caption;
   if(needSeconds&&!(selected.seconds>0)&&Number(details.options.duration)>0) selected.seconds=Number(details.options.duration);
+  return details;
 }
 async function setReference(song, requestedStrength=null) {
   if(!coverable()) return;
@@ -4343,9 +4345,7 @@ async function setReference(song, requestedStrength=null) {
   showReference();
   try {
     if(selected.direct) {
-      await bringReferenceInputs(selected,false);
-      if(reference!==selected) return;
-      const details=await api(`/api/sessions/${song.id}`).then((response)=>response.json()).catch(()=>null);
+      const details=await bringReferenceInputs(selected,false);
       if(reference!==selected) return;
       selected.lyrics=details?.options?.lyrics||"";
       songWords?.covered(selected.lyrics);
@@ -4355,9 +4355,7 @@ async function setReference(song, requestedStrength=null) {
     const strength=STRENGTHS[strengthIndex];
     if(strength==="style") {
       selected.styleOnly=true;
-      await bringReferenceInputs(selected,true);
-      if(reference!==selected) return;
-      const details=await api(`/api/sessions/${song.id}`).then((response)=>response.json()).catch(()=>null);
+      const details=await bringReferenceInputs(selected,true);
       if(reference!==selected) return;
       selected.lyrics=details?.options?.lyrics||"";
       songWords?.covered(selected.lyrics);
@@ -4373,9 +4371,7 @@ async function setReference(song, requestedStrength=null) {
     if(!result) { restorePrevious(); return; }
     selected.abc=typeof cleanABC==="function"?cleanABC(result.abc):String(result.abc||"").replace(/\s*<\/abc>\s*$/,"").trim();
     selected.seconds=result.seconds;
-    await bringReferenceInputs(selected,false);
-    if(reference!==selected) return;
-    const details=await api(`/api/sessions/${song.id}`).then((response)=>response.json()).catch(()=>null);
+    const details=await bringReferenceInputs(selected,false);
     if(reference!==selected) return;
     selected.lyrics=details?.options?.lyrics||"";
     songWords?.covered(selected.lyrics);
