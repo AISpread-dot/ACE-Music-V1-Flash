@@ -1894,7 +1894,13 @@ exec "$here/server.py" "$@"
     def engine_is_staged(self):
         return "--staged" in json.loads((self.root / "audio/engine-args.json").read_text())
 
+    def require_gpu(self):
+        detected = json.loads(self.cli("hardware", "--json").stdout)
+        if not detected.get("hardware", {}).get("gpus"):
+            self.skipTest("Requires a detected GPU (ACEMUSIC_SIMULATE_VRAM_GIB only overrides an existing GPU)")
+
     def test_models_that_do_not_fit_are_started_with_less_and_that_is_kept(self):
+        self.require_gpu()
         self.env["ACEMUSIC_SIMULATE_VRAM_GIB"] = "64"
         arguments = self.background_setup()[:-1]
         self.assertFalse(self.engine_is_staged())
@@ -1933,6 +1939,7 @@ exec "$here/server.py" "$@"
         self.assertNotIn("smaller", json.loads((self.root / "config/acemusic/settings.json").read_text()))
 
     def test_a_model_program_that_dies_says_why_when_nothing_smaller_helps(self):
+        self.require_gpu()
         self.env["ACEMUSIC_SIMULATE_VRAM_GIB"] = "64"
         arguments = self.background_setup()
         dies = {"dies": "memory allocation of 49807360 bytes failed"}
