@@ -240,6 +240,24 @@ test('Flash loads an LM and a DiT LoRA from one dialog, and an empty path unload
   assert.equal(page.$('dit-lora').hidden, true);
 });
 
+test('models that did not start say why and what is done about it', () => {
+  const page = vm.createContext({
+    serviceLog: '/log', t: (key, values) => [key, ...Object.values(values || {})].join(' '),
+  });
+  vm.runInContext(source.slice(source.indexOf('function readinessNote('), source.indexOf('function showModelReadiness(')), page);
+  const note = (info) => page.readinessNote(info).split('\n');
+  const failure = { cause: 'CUDA out of memory', kind: 'graphics' };
+  assert.deepEqual(note({ readiness: 'failed', failure }), ['model.failed.graphics', 'model.failed.cause CUDA out of memory', 'model.failed.log /log']);
+  assert.equal(note({ readiness: 'failed', failure: { cause: 'x', kind: 'memory' } })[0], 'model.failed.memory');
+  // What more memory would not help is not blamed on it, and an older service names no cause.
+  assert.equal(note({ readiness: 'failed', failure: { cause: 'x', kind: 'crash' } })[0], 'model.failed.note');
+  assert.deepEqual(note({ readiness: 'failed' }), ['model.failed.note', 'model.failed.log /log']);
+  // A lighter start that is remembered is an ordinary one; only a new attempt is told.
+  assert.deepEqual(note({ readiness: 'warming', smaller: { retrying: true } }), ['model.trying']);
+  assert.deepEqual(note({ readiness: 'warming', smaller: { retrying: false } }), ['model.warming.note']);
+  assert.deepEqual(note({ readiness: 'cold' }), ['model.cold']);
+});
+
 /** The form of the page as index.html has it, with the part of app.js that offers the options of a model. */
 async function form() {
   const root = parse(html.slice(html.indexOf('<form id="form"'), html.indexOf('</form>') + 7)), entries = new Map();
@@ -647,13 +665,13 @@ test('a voice is separated and read before its clip is made', async () => {
   Object.assign(page, {
     reference: null, preparingClips: false, t: key => key, serverText: text => text,
     showGenerate() {}, wholeSongModel: () => false, formReady: () => true,
-    sourceClips, sourceNote(text) { note = text; },
+    sourceClips, sourceNote(text) { note = text; }, showSources() {},
     async api(path, data) {
       const route = path.slice(`/api/sessions/${song}/`.length);
       if (data !== undefined) posts.push([route, data]);
       if (route === 'reference' && data) {
         if (refuse) throw new Error('Give the words sung from 21 to 40 s');
-        clips[data.kind] = {};
+        clips[data.kind] = { start: data.start ?? 21, end: 40, ...(data.start === undefined ? {} : { chosen: true }) };
       }
       if (route === 'stems' && data) Object.assign(state, { status: 'complete', stems: [{ name: 'vocals' }] });
       if (route === 'stems/vocals/lyrics') Object.assign(state, { job: { status: 'complete' } });
@@ -679,6 +697,14 @@ test('a voice is separated and read before its clip is made', async () => {
   posts.length = 0;
   await page.clipOptions();
   assert.equal(posts.length, 0);
+  // Another passage is prepared once, and so is the service's own choice after it.
+  for (const [start, sent] of [[45, [45]], [45, []], [null, [undefined]], [null, []], [undefined, []]]) {
+    posts.length = 0;
+    sourceClips.style.start = start;
+    await page.clipOptions();
+    assert.deepEqual(posts.map(([route, data]) => [route, data.kind, data.start]), sent.map((at) => ['reference', 'style', at]));
+  }
+  assert.equal(sourceClips.style.made.start, 21);
 
   // Without a recognizer the words are asked for, then sent.
   sourceClips.style = null;

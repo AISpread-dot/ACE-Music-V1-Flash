@@ -292,6 +292,7 @@ acemusic remix 71e7e6b0 "Deep house, warm pads, four on the floor kick" --bpm 12
 - `--bpm` 设置新速度。旋律保持最接近原来的快慢：74 BPM 的歌改成 174 BPM 的 drum and bass 时，旋律按 87 演唱，而不是快一倍以上。时长随速度变化。
 - `--speed` 按倍数改变原曲速度，范围 0.5 到 2，不能与 `--bpm` 同用。`--speed 1.2` 表示快 20%。
 - `--melody-only` 去掉和弦，由模型自行选择，结果离原曲更远。
+- `--instrumental` 做出没有人声的版本，由乐器演奏原来的主旋律。
 - 描述会原样使用。请写明鼓、贝斯和主奏乐器，以及不要出现的东西。风格的效果取决于模型对它的熟悉程度。
 - `--lyrics-file` 为重混提供新歌词。上传的歌曲起初没有歌词，请在这里或用 `acemusic edit` 添加，否则重混不带歌词。
 - 没有乐谱的歌曲与翻唱一样需要 SheetSage2。重混需要 Flash。
@@ -561,7 +562,7 @@ acemusic run "Acoustic folk, soft female vocal, 96 BPM" \
 | `acemusic: command not found` | 安装目录未加入 `PATH`，默认目录为 `~/.local/bin`。将其加入 `PATH`，或使用完整路径运行程序。 |
 | `ps` 显示服务未运行 | 生成第一首歌之前，这是正常情况。运行 `acemusic service start` 即可启动。 |
 | 状态一直为 `warming` | 模型正在加载。如果一直没有进展，查看 `~/.config/acemusic/service.log`。 |
-| 状态为 `failed` | 查看 `service.log` 和歌曲目录下 `logs/` 中的日志，解决问题后再启动。 |
+| 状态为 `failed` | `acemusic ps --json` 的 `failure` 会写明原因。程序已经试过占用更少的设置。解决问题后再启动；更多信息见 `service.log` 和歌曲目录下 `logs/` 中的日志。 |
 | 找不到模型 | 运行 `acemusic download`，或用 `acemusic service start --models DIR` 指定已有的模型文件夹 |
 | 进程因内存不足被终止 | 停止其他加载了模型的服务，选择更低精度，或使用 `--staged` 启动 |
 | `score` 或 `--cover` 提示需要 SheetSage2 | 按 [COVER.md](COVER.md) 完成设置，再用 `acemusic sheetsage2` 检查 |

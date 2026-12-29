@@ -120,6 +120,8 @@ What the service has loaded and what it is doing.
 | Field | Meaning |
 | --- | --- |
 | `readiness` | `warming` while the models load, `ready`, `failed`, or `cold` when the service was started for a profile and has not loaded the models yet |
+| `failure` | Only while `readiness` is `failed`: `cause`, the line of the log that says why, and `kind`: `graphics` (graphics memory), `memory`, `crash` (the graphics driver) or `other` |
+| `smaller` | Only when the recommended configuration did not start here: its `cause` and `kind`, the `steps` that were given up (`no_drafter`, `staged`, `precision`), and `retrying` while the models are being started again |
 | `busy` | A song is being generated |
 | `current`, `running` | ID of the first song being generated, and the IDs of all of them |
 | `queued` | IDs of the songs waiting |
@@ -150,6 +152,10 @@ After a failed model switch, the restored service includes `model_restored: true
   "notes": []
 }
 ```
+
+### `POST /api/launch`
+
+`{"recommended": true}` starts the service again with the recommended configuration after it had to use less, or after a failed start (202, `{"restarting": true}`).
 
 ### `GET /api/logs`
 
@@ -231,6 +237,7 @@ curl -s -X POST $ACE/api/sessions -d '{
 | `score_speed` | 0.5 to 2 | Play `score` this many times faster, instead of `score_bpm`. `duration` changes with it in the same way. |
 | `score_bpm` | 30 to 300 | Play `score` at another tempo. The melody keeps the pace nearest to its own: the tempo given, half or double. `duration` is then the original song's length and changes with the tempo. |
 | `score_chords` | boolean | `false`: take the chord names out of `score`, so that the model chooses the chords |
+| `score_instrumental` | boolean | `true`: give the sung melody of `score` to an instrument and make the song without words, whatever `lyrics` holds |
 | `voice` | song ID | Flash only. Sing the song with the voice of this song, whose voice clip must exist (see [References](#post-apisessionsidreference)). Needs `lyrics` and `music`, refuses `score`, and turns `abc` on. |
 | `style` | song ID | Flash only. Follow the style of this song, whose style clip must exist |
 | `style_slot`, `style_turn` | boolean | Give the style clip in the prompt's reference slot (default `true`), in an earlier chat turn (default `false`), or both |

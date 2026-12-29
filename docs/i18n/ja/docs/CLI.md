@@ -292,6 +292,7 @@ acemusic remix 71e7e6b0 "Deep house, warm pads, four on the floor kick" --bpm 12
 - `--bpm` で新しいテンポを指定します。メロディは元に最も近い速さを保ちます。74 BPM の曲を 174 BPM の drum and bass にすると、メロディは 2 倍以上の速さではなく 87 で歌われます。長さはテンポに合わせて変わります。
 - `--speed` は元の曲に対する速さの倍率です（0.5〜2）。`--bpm` とは併用できません。`--speed 1.2` で 20% 速くなります。
 - `--melody-only` はコードを外し、モデルに選ばせます。元の曲からさらに離れます。
+- `--instrumental` は歌のないバージョンを作ります。歌のメロディは楽器が演奏します。
 - 説明文はそのまま使われます。ドラム、ベース、主役の楽器と、不要なものを書いてください。スタイルの出来は、モデルがそれをどれだけ知っているかによります。
 - `--lyrics-file` で別の歌詞を渡せます。アップロードした曲には最初は歌詞がありません。ここか `acemusic edit` で追加しないと、リミックスは歌詞なしで作られます。
 - 楽譜のない曲には、カバーと同じく SheetSage2 が必要です。リミックスには Flash が必要です。
@@ -561,7 +562,7 @@ acemusic run "Acoustic folk, soft female vocal, 96 BPM" \
 | `acemusic: command not found` | インストール先のディレクトリ（デフォルトは `~/.local/bin`）が `PATH` に含まれていません。このディレクトリを追加するか、フルパスでプログラムを実行してください。 |
 | `ps` でサービスが起動していないと表示されます。 | 最初の曲を作る前なら正常です。`acemusic service start` で起動できます。 |
 | 状態が `warming` のままです。 | モデルを読み込んでいます。進まない場合は `~/.config/acemusic/service.log` を確認してください。 |
-| 状態が `failed` です。 | `service.log` と、曲の保存フォルダーの `logs/` にあるログを確認し、原因を解消してから再起動してください。 |
+| 状態が `failed` です。 | `acemusic ps --json` の `failure` に原因が出ます。より軽い設定はすでに試されています。原因を解消してから起動し直してください。詳しくは `service.log` と、曲の保存フォルダーの `logs/` にあるログを確認します。 |
 | モデルが見つかりません。 | `acemusic download` を実行するか、手元のフォルダーを `acemusic service start --models DIR` で指定してください。 |
 | メモリ不足でプロセスが強制終了されました。 | モデルを保持しているほかのサービスを終了するか、より低い精度を選ぶか、`--staged` を付けて起動してください。 |
 | `score` または `--cover` で SheetSage2 が必要だと表示されます。 | [COVER.md](COVER.md) の手順でセットアップし、`acemusic sheetsage2` で確認してください。 |

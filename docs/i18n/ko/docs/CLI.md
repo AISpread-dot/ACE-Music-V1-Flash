@@ -292,6 +292,7 @@ acemusic remix 71e7e6b0 "Deep house, warm pads, four on the floor kick" --bpm 12
 - `--bpm`으로 새 템포를 정합니다. 멜로디는 원래와 가장 가까운 빠르기를 유지합니다. 74 BPM 곡을 174 BPM drum and bass로 바꾸면 멜로디는 두 배 넘게 빨라지지 않고 87로 불립니다. 길이는 템포에 따라 바뀝니다.
 - `--speed`는 원곡에 대한 빠르기 배율입니다(0.5~2). `--bpm`과 함께 쓸 수 없습니다. `--speed 1.2`는 20% 빠릅니다.
 - `--melody-only`는 코드를 빼고 모델이 고르게 합니다. 원곡에서 더 멀어집니다.
+- `--instrumental`은 노래 없는 버전을 만듭니다. 노래 멜로디는 악기가 연주합니다.
 - 설명은 그대로 사용됩니다. 드럼, 베이스, 주요 악기와 없애고 싶은 것을 적으세요. 스타일이 얼마나 잘 나오는지는 모델이 그 스타일을 얼마나 아는지에 달려 있습니다.
 - `--lyrics-file`로 다른 가사를 넘길 수 있습니다. 업로드한 곡에는 처음에 가사가 없습니다. 여기나 `acemusic edit`로 추가하지 않으면 리믹스는 가사 없이 만들어집니다.
 - 악보가 없는 곡은 커버처럼 SheetSage2가 필요합니다. 리믹스에는 Flash가 필요합니다.
@@ -561,7 +562,7 @@ acemusic run "Acoustic folk, soft female vocal, 96 BPM" \
 | `acemusic: command not found` | 설치 디렉터리(기본값: `~/.local/bin`)가 `PATH`에 없습니다. 추가하거나 프로그램의 전체 경로로 실행합니다. |
 | `ps`가 서비스가 실행 중이 아니라고 표시함 | 첫 곡을 만들기 전이라면 정상입니다. `acemusic service start`로 시작합니다. |
 | 상태가 계속 `warming`임 | 모델을 로드하는 중입니다. 진행이 멈췄다면 `~/.config/acemusic/service.log`를 확인합니다. |
-| 상태가 `failed`임 | `service.log`와 곡 폴더의 `logs/`에 있는 로그를 확인하고, 원인을 해결한 뒤 다시 시작합니다. |
+| 상태가 `failed`임 | `acemusic ps --json`의 `failure`에 원인이 나옵니다. 메모리를 덜 쓰는 설정은 이미 시도했습니다. 원인을 해결한 뒤 다시 시작합니다. 자세한 내용은 `service.log`와 곡 폴더의 `logs/`에 있는 로그에 있습니다. |
 | 모델을 찾을 수 없음 | `acemusic download`를 실행하거나, 이미 모델이 있는 폴더를 `acemusic service start --models DIR`로 지정합니다. |
 | 메모리 부족으로 프로세스가 종료됨 | 모델을 메모리에 유지하는 다른 서비스를 중지하거나, 더 낮은 정밀도를 선택하거나, `--staged`로 시작합니다. |
 | `score` 또는 `--cover`에서 SheetSage2를 요구함 | [COVER.md](COVER.md)의 안내대로 설정하고 `acemusic sheetsage2`로 확인합니다. |

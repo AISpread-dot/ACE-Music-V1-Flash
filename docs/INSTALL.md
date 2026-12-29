@@ -28,6 +28,10 @@ Native clients prepare their Python environment with uv. Developers need Python 
 
 ## Install
 
+On Windows, you can install managed Python and its virtual environments on another drive. In the desktop app, choose the folder under **Python environment** in Setup. For the command line, before the first install, set `ACEMUSIC_RUNTIME_DIR` in your user environment variables to a short, writable absolute path such as `D:\ACE\runtime`. Then open a new PowerShell window. Existing files and the model folder stay where they are.
+
+uv's download cache goes to the same folder. To store it elsewhere, set `UV_CACHE_DIR`. Other uv commands that inherit this variable use the same location.
+
 On a first install, one line installs the `acemusic` program, its Python environment and the models for your GPU. If a CLI already exists at the install path, the scripts replace only the program. They leave the running service, settings and models alone:
 
 ```sh
@@ -243,6 +247,8 @@ One standard linear LoRA is active at a time, or one per model on Flash. A Flash
 For a command-line launch, use `acemusic service start --lora /path/to/style.safetensors --lora-scale 0.75`. Add `--dit-lora /path/to/sound.safetensors --dit-lora-scale 0.75` for the Flash DiT, with or without `--lora`. Restart from the command line to change that choice. Flash on C++ also needs the Python `gguf` package.
 
 ## If Flash fails to warm up
+
+When the models do not start because memory runs out or the graphics driver fails, ACE Music starts them again with settings that need less: first without the drafter, then with the models taking turns on the graphics card, then with a smaller language model if one is installed. What works is kept until the graphics driver, the settings or the version change, or until more graphics memory is free. Click the model state on the page to read the cause or to try the recommended settings again.
 
 When a model switch fails, the app restores the previous selection. Look for the service log path in the notice or in Settings. For a foreground service, check the terminal.
 
